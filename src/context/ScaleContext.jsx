@@ -69,6 +69,17 @@ export function ScaleProvider({ children }) {
     };
   }, []);
 
+  // The Unmanned or RFID port connected: the main process has already switched the
+  // Footer Bar on in the database; show it right away.
+  useEffect(() => {
+    if (!window.electronAPI || !window.electronAPI.onFooterVisibilityAuto) return undefined;
+    const unsubscribe = window.electronAPI.onFooterVisibilityAuto(() => {
+      setShowFooter(true);
+      window.dispatchEvent(new CustomEvent('footer-visibility-changed', { detail: { visibility: 'show' } }));
+    });
+    return () => { if (unsubscribe) unsubscribe(); };
+  }, []);
+
   // Auto calculate Nett when Gross or Tare changes (higher value - lower value = net)
   useEffect(() => {
     const g = parseFloat(gross) || 0;

@@ -1473,3 +1473,75 @@ body.bold-fields .ss-input { font-weight: 600 !important; }
 body.bold-fields .ss-item { font-weight: 600; }
 /* Field labels (VEHICLE, PARTY, ...) go bold too. */
 body.bold-fields .saas-label.saas-label { font-weight: 800 !important; }
+
+
+/* ---- Settings: tabs + Vehicle & Workflow cards ----------------------------
+   Visual only. Class hooks (st-*) are on the existing Settings markup. */
+.st-tabs {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px;
+  padding: 6px; margin-bottom: 4px; box-shadow: var(--shadow-xs); position: relative; z-index: 10;
+}
+.st-tab {
+  border: 1px solid transparent; background: transparent; color: var(--ink-soft);
+  font-size: 0.84rem; font-weight: 600; letter-spacing: 0.01em;
+  padding: 8px 16px; border-radius: 8px; cursor: pointer;
+  transition: background .15s ease, color .15s ease, box-shadow .15s ease;
+}
+.st-tab:hover { background: var(--surface-3); color: var(--ink); }
+.st-tab.is-active {
+  background: var(--primary); color: #fff; font-weight: 700;
+  box-shadow: 0 2px 8px rgba(138, 100, 19, 0.30);
+}
+
+.st-panel .card-body { background: #fff; }
+
+/* Vehicle & Workflow: 3 x 3 selectable boxes */
+.vw-sections { display: flex; flex-direction: column; gap: 18px; }
+.vw-heading {
+  font-size: 0.68rem; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--ink-mute); margin-bottom: 8px;
+}
+.vw-boxes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.vw-box {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+  min-height: 84px; padding: 12px 10px; text-align: center; cursor: pointer;
+  background: #fff; border: 1.5px solid var(--line); border-radius: 12px; color: var(--ink-soft);
+  box-shadow: var(--shadow-xs);
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease, color .15s ease;
+}
+.vw-box:hover { border-color: var(--line-strong); color: var(--ink); }
+.vw-box-icon { font-size: 1.3rem; line-height: 1; }
+.vw-box-label { font-size: 0.86rem; font-weight: 700; line-height: 1.25; }
+.vw-box.is-on {
+  background: #FBF6EA; border-color: var(--primary); color: var(--primary-ink, #6B4E0E);
+  box-shadow: 0 0 0 3px rgba(138, 100, 19, 0.14);
+}
+.vw-box.is-on.is-danger {
+  background: #FDF2F0; border-color: #C0392B; color: #A5271B;
+  box-shadow: 0 0 0 3px rgba(192, 57, 43, 0.12);
+}
+@media (max-width: 640px) { .vw-boxes { grid-template-columns: 1fr; } }
+
+/* ---- Settings > Communication: choose which connections to use ----------- */
+.conn-picker { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow-xs); }
+.conn-picker-title { font-size: 0.68rem; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; color: var(--ink-mute); margin-bottom: 10px; }
+.conn-picker-row { display: flex; gap: 12px; flex-wrap: wrap; }
+.conn-chip {
+  position: relative; display: flex; align-items: center; gap: 10px; min-width: 250px; flex: 1 1 250px; text-align: left;
+  background: #fff; border: 1.5px solid var(--line); border-radius: 10px; padding: 10px 14px; cursor: pointer; color: var(--ink-soft);
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.conn-chip:hover { border-color: var(--line-strong); }
+.conn-chip.is-on { background: #FBF6EA; border-color: var(--primary); color: var(--primary-ink, #6B4E0E); box-shadow: 0 0 0 3px rgba(138, 100, 19, 0.12); }
+.conn-chip-check {
+  width: 20px; height: 20px; flex: 0 0 auto; border-radius: 5px; border: 1.5px solid var(--line-strong); background: #fff;
+  display: grid; place-items: center; font-size: 0.8rem; font-weight: 800; color: #fff;
+}
+.conn-chip.is-on .conn-chip-check { background: var(--primary); border-color: var(--primary); }
+.conn-chip-icon { font-size: 1.2rem; }
+.conn-chip-text { display: flex; flex-direction: column; line-height: 1.2; flex: 1; }
+.conn-chip-text b { font-size: 0.88rem; color: var(--ink); }
+.conn-chip-text small { font-size: 0.72rem; color: var(--ink-mute); }
+.conn-dot { width: 10px; height: 10px; border-radius: 50%; background: #C9C2B0; flex: 0 0 auto; }
+.conn-dot.is-live { background: #2E7D4F; box-shadow: 0 0 0 3px rgba(46, 125, 79, 0.2); }

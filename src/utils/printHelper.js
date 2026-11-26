@@ -1,23 +1,14 @@
 // Utility for Printer Templates & Ticket Printing
 import { generateRptSlipHtml, RPT_TEMPLATE_IDS, RPT_TEMPLATE_CATALOGUE } from './rptSlipTemplates.js';
-import { getSavedCompanyNameHtml } from './classicReportPrinter.js';
+import { getCompanyDetails, getSavedCompanyNameHtml } from './classicReportPrinter.js';
+import { buildThermalSlipHtml, buildThermalNeatSlipHtml, THERMAL_TEMPLATE_ID, THERMAL_NEAT_TEMPLATE_ID, THERMAL_SHEET_MM } from './thermalSlip.js';
 import { renderRptPageHeader, getCompanyHeaderLines, getRptHeaderMode, getRptHeaderGap } from './rptPageHeader.js';
 
 export const PRINTER_TEMPLATES = [
   ...RPT_TEMPLATE_IDS,
-  'TEMPLATE 1 - CLASSIC BLUE',
-  'TEMPLATE 2 - MODERN MINIMAL',
-  'TEMPLATE 3 - INDUSTRIAL STYLE',
-  'TEMPLATE 4 - PROFESSIONAL CORPORATE',
-  'TEMPLATE 5 - COMPACT RECEIPT STYLE',
+  THERMAL_TEMPLATE_ID,
+  THERMAL_NEAT_TEMPLATE_ID,
   'TEMPLATE 7 - AMR INFRA',
-  'IMAGE-4',
-  'IMAGE-1',
-  'IMAGE-2',
-  'IMAGE-3',
-  'IMAGE-5',
-  'IMAGE-6',
-  'IMAGE-7',
   'IMAGE-8',
   'IMAGE-9',
   'RAW',
@@ -32,6 +23,7 @@ export const GATE_PASS_TEMPLATE_KEY = 'noris_gate_pass_template';
 export const PRINTER_NAME_KEY = 'noris_printer_name';
 export const DC_PRINTER_NAME_KEY = 'noris_dc_printer_name';
 export const GATE_PASS_PRINTER_NAME_KEY = 'noris_gate_pass_printer_name';
+export const LOADING_SLIP_PRINTER_NAME_KEY = 'noris_loading_slip_printer_name';
 // 'RAW_TEXT'    — ESC/P straight to the port, fastest, dot-matrix only
 // 'HTML_DRIVER' — rendered layout printed silently through the Windows driver
 // 'DIALOG'      — rendered layout handed to the printer's own dialog, so the
@@ -77,7 +69,7 @@ export const PRINTER_FONT_STYLE_KEY = 'noris_printer_font_style';
 export const PRINT_SETTINGS_DB_KEY = 'print_settings';
 const PRINT_SETTING_KEYS = [
   TEMPLATE_STORAGE_KEY, DC_PRINT_TEMPLATE_KEY, GATE_PASS_TEMPLATE_KEY,
-  PRINTER_NAME_KEY, DC_PRINTER_NAME_KEY, GATE_PASS_PRINTER_NAME_KEY,
+  PRINTER_NAME_KEY, DC_PRINTER_NAME_KEY, GATE_PASS_PRINTER_NAME_KEY, LOADING_SLIP_PRINTER_NAME_KEY,
   PRINTER_MODE_KEY, DC_PRINTER_MODE_KEY, GATE_PASS_PRINTER_MODE_KEY,
   LANDSCAPE_MODE_KEY, PRINTER_COPIES_KEY, PRINTER_AUTO_FEED_KEY,
   PRINTER_FORM_LINES_KEY, PRINTER_FEED_MODE_KEY, PRINTER_A5_FEED_KEY,
@@ -129,8 +121,27 @@ export async function restorePrintSettings() {
   }
 }
 
+// Slip designs that were taken out of the template list. A PC that still has
+// one of them saved falls back to the default instead of showing a blank picker.
+const REMOVED_TEMPLATES = new Set([
+  'TEMPLATE 1 - CLASSIC BLUE',
+  'TEMPLATE 2 - MODERN MINIMAL',
+  'TEMPLATE 3 - INDUSTRIAL STYLE',
+  'TEMPLATE 4 - PROFESSIONAL CORPORATE',
+  'TEMPLATE 5 - COMPACT RECEIPT STYLE',
+  'IMAGE-4',
+  'IMAGE-1',
+  'IMAGE-2',
+  'IMAGE-3',
+  'IMAGE-5',
+  'IMAGE-6',
+  'IMAGE-7'
+]);
+const keepAvailable = (stored, fallback) =>
+  (stored && !REMOVED_TEMPLATES.has(stored)) ? stored : fallback;
+
 export function getSelectedTemplate() {
-  return localStorage.getItem(TEMPLATE_STORAGE_KEY) || 'TEMPLATE 1 - CLASSIC BLUE';
+  return keepAvailable(localStorage.getItem(TEMPLATE_STORAGE_KEY), 'RPT-SALESBILL9');
 }
 
 export function setSelectedTemplate(templateName) {
@@ -139,7 +150,7 @@ export function setSelectedTemplate(templateName) {
 }
 
 export function getDcPrintTemplate() {
-  return localStorage.getItem(DC_PRINT_TEMPLATE_KEY) || 'RPT-SALESBILL9';
+  return keepAvailable(localStorage.getItem(DC_PRINT_TEMPLATE_KEY), 'RPT-SALESBILL9');
 }
 
 export function setDcPrintTemplate(templateName) {
@@ -148,7 +159,7 @@ export function setDcPrintTemplate(templateName) {
 }
 
 export function getGatePassTemplate() {
-  return localStorage.getItem(GATE_PASS_TEMPLATE_KEY) || 'TEMPLATE 5 - COMPACT RECEIPT STYLE';
+  return keepAvailable(localStorage.getItem(GATE_PASS_TEMPLATE_KEY), 'RPT-SALESBILL9');
 }
 
 export function setGatePassTemplate(templateName) {
@@ -161,6 +172,7 @@ export function getPrinterConfig() {
     printerName: localStorage.getItem(PRINTER_NAME_KEY) || '',
     dcPrinterName: localStorage.getItem(DC_PRINTER_NAME_KEY) || localStorage.getItem(PRINTER_NAME_KEY) || '',
     gatePassPrinterName: localStorage.getItem(GATE_PASS_PRINTER_NAME_KEY) || localStorage.getItem(PRINTER_NAME_KEY) || '',
+    loadingSlipPrinterName: localStorage.getItem(LOADING_SLIP_PRINTER_NAME_KEY) || '',
     mode: localStorage.getItem(PRINTER_MODE_KEY) || 'HTML_DRIVER',
     dcMode: localStorage.getItem(DC_PRINTER_MODE_KEY) || 'HTML_DRIVER',
     gatePassMode: localStorage.getItem(GATE_PASS_PRINTER_MODE_KEY) || 'HTML_DRIVER',
@@ -177,6 +189,7 @@ export function setPrinterConfig(config = {}) {
   if (config.printerName !== undefined) localStorage.setItem(PRINTER_NAME_KEY, config.printerName);
   if (config.dcPrinterName !== undefined) localStorage.setItem(DC_PRINTER_NAME_KEY, config.dcPrinterName);
   if (config.gatePassPrinterName !== undefined) localStorage.setItem(GATE_PASS_PRINTER_NAME_KEY, config.gatePassPrinterName);
+  if (config.loadingSlipPrinterName !== undefined) localStorage.setItem(LOADING_SLIP_PRINTER_NAME_KEY, config.loadingSlipPrinterName);
   if (config.mode !== undefined) localStorage.setItem(PRINTER_MODE_KEY, config.mode);
   if (config.dcMode !== undefined) localStorage.setItem(DC_PRINTER_MODE_KEY, config.dcMode);
   if (config.gatePassMode !== undefined) localStorage.setItem(GATE_PASS_PRINTER_MODE_KEY, config.gatePassMode);
@@ -197,6 +210,11 @@ export const cleanAddress = (str) => {
 };
 
 export function generateSlipHtml(data = {}, template = getSelectedTemplate(), category = null) {
+  // HTML-escape helper. Declared first: templates earlier in this function use it.
+  const esc = text => String(text == null ? '' : text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
   const dcTpl = getDcPrintTemplate();
   const gpTpl = getGatePassTemplate();
   let effectiveCategory = category;
@@ -222,6 +240,9 @@ export function generateSlipHtml(data = {}, template = getSelectedTemplate(), ca
 
   // The Crystal Reports layouts render their fields exactly as the .rpt files
   // did, so they are matched before any of the app's own sample-filled designs.
+  if (template === THERMAL_TEMPLATE_ID) return buildThermalSlipHtml(dataWithCategory);
+  if (template === THERMAL_NEAT_TEMPLATE_ID) return buildThermalNeatSlipHtml(dataWithCategory);
+
   const rptHtml = generateRptSlipHtml(dataWithCategory, template);
   if (rptHtml) return rptHtml;
   if (template === 'IMAGE-8') return generateRptSlipHtml(dataWithCategory, 'RPT-CHALLAN-DUAL-A5');
@@ -1274,10 +1295,6 @@ export function generateSlipHtml(data = {}, template = getSelectedTemplate(), ca
   }
 
   // Helper to format company header for Dot-Matrix continuous slip
-  const esc = text => String(text == null ? '' : text)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
 
   const resolveDotMatrixHeader = (dataObj) => {
     const headerMode = dataObj.headerOverride || getRptHeaderMode(dataObj.category || dataObj.printCategory || effectiveCategory);
@@ -1806,6 +1823,8 @@ const TEMPLATE_PAGE_SETUP = {
       .filter(t => PAPER_SETUP[t.paper])
       .map(t => [t.id, PAPER_SETUP[t.paper]])
   ),
+  [THERMAL_TEMPLATE_ID]: { pageSize: 'A4', landscape: false, marginMm: 2, sheetMm: THERMAL_SHEET_MM },
+  [THERMAL_NEAT_TEMPLATE_ID]: { pageSize: 'A4', landscape: false, marginMm: 2, sheetMm: THERMAL_SHEET_MM },
   'IMAGE-2': PAPER_SETUP['A5 L'],
   'IMAGE-6': PAPER_SETUP['A5 L'],
   'IMAGE-1': PAPER_SETUP['A5 L'],
@@ -1848,6 +1867,9 @@ export function describePageSetup(setup = {}) {
   const pageSize = setup.pageSize || 'A4';
   const landscape = !!setup.landscape;
   const isWideFeed = setup.isWideFeed || (pageSize === 'A5' && landscape && setup.a5FeedMode === 'IMAGE_1_WIDE');
+  if (setup.sheetMm && setup.sheetMm.width < 100) {
+    return { ...setup, orientation: 'Roll', label: `${setup.sheetMm.width} mm Thermal Roll`, dimensions: `${setup.sheetMm.width} mm roll` };
+  }
   const sheet = PAGE_SIZE_MM[pageSize] || PAGE_SIZE_MM.A4;
   const [widthMm, heightMm] = (landscape || isWideFeed) ? [sheet[1], sheet[0]] : [sheet[0], sheet[1]];
   const round = mm => (Number.isInteger(mm) ? mm : Math.round(mm));

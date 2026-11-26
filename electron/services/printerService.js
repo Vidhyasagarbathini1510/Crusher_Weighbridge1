@@ -1,5 +1,5 @@
 'use strict';
-const { BrowserWindow, app } = require('electron');
+const { BrowserWindow, app, shell } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { exec } = require('child_process');
@@ -515,7 +515,52 @@ function detectOrientationSupport(printerName) {
   });
 }
 
+// Test mode: choosing "Save as PDF" as the printer writes the slip to a PDF in
+// Documents\Noris Test Slips and opens it, so a layout (and its QR code) can be
+// checked without a printer.
+const PDF_PRINTER = '__PDF__';
+
+function printHtmlToPdf(htmlContent, options = {}) {
+  return new Promise((resolve, reject) => {
+    let win = null;
+    let tempPath = null;
+    const finish = (err, result) => {
+      try { if (win && !win.isDestroyed()) win.destroy(); } catch (_) {}
+      if (tempPath) { const t = tempPath; setTimeout(() => { try { fs.unlinkSync(t); } catch (_) {} }, 3000); }
+      if (err) reject(err); else resolve(result);
+    };
+    try {
+      const sheetMm = options.sheetMm && options.sheetMm.width > 0 ? options.sheetMm : null;
+      const html = buildPrintablePage(htmlContent, {
+        pageSize: options.pageSize || 'A4',
+        landscape: !!options.landscape,
+        marginMm: options.marginMm === undefined ? 2 : Number(options.marginMm),
+        jobName: String(options.jobName || 'Slip').replace(/[<>&]/g, ''),
+        sheetMm
+      });
+      tempPath = path.join(app.getPath('temp'), `noris_pdf_${Date.now()}.html`);
+      fs.writeFileSync(tempPath, html, 'utf8');
+      win = new BrowserWindow({ show: false, webPreferences: { nodeIntegration: false, contextIsolation: true } });
+      win.webContents.once('did-finish-load', async () => {
+        try {
+          const pdf = await win.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true });
+          const dir = path.join(app.getPath('documents'), 'Noris Test Slips');
+          fs.mkdirSync(dir, { recursive: true });
+          const name = String(options.jobName || 'Slip').replace(/[^A-Za-z0-9._ -]/g, '_').trim() || 'Slip';
+          const file = path.join(dir, `${name} ${Date.now()}.pdf`);
+          fs.writeFileSync(file, pdf);
+          shell.openPath(file);
+          finish(null, { success: true, file });
+        } catch (e) { finish(e); }
+      });
+      win.webContents.on('did-fail-load', (_e, code, desc) => finish(new Error(`Could not render the slip (${code} ${desc})`)));
+      win.loadFile(tempPath).catch(finish);
+    } catch (e) { finish(e); }
+  });
+}
+
 function printSilentHtml(printerName, htmlContent, options = {}) {
+  if (printerName === PDF_PRINTER) return printHtmlToPdf(htmlContent, options);
   if (options.landscapeAuto && options.landscape && !options.sheetMm) {
     return detectOrientationSupport(printerName).then((supported) => {
       if (supported) return printSilentHtmlNow(printerName, htmlContent, { ...options, rotateLandscape: false });

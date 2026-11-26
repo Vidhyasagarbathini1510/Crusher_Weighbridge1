@@ -156,6 +156,16 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('unmanned-card-data', listener);
   },
   sendUnmannedSignal: (signalCode) => ipcRenderer.invoke('unmanned:sendSignal', signalCode),
+  onConnectionStatus: (callback) => {
+    const listener = (event, data) => callback(data);
+    ipcRenderer.on('connection-status', listener);
+    return () => ipcRenderer.removeListener('connection-status', listener);
+  },
+  onFooterVisibilityAuto: (callback) => {
+    const listener = (event, data) => callback(data);
+    ipcRenderer.on('footer-visibility-auto', listener);
+    return () => ipcRenderer.removeListener('footer-visibility-auto', listener);
+  },
   onSignalStatusChange: (callback) => {
     const listener = (event, data) => callback(data);
     ipcRenderer.on('signal-status-change', listener);

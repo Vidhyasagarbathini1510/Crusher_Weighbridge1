@@ -5,5 +5,5 @@ export default function Loader({ label = 'Loading…' }) {
       <div className="spinner-border spinner-border-sm" role="status" />
       <span>{label}</span>
     </div>
-  );
+  );z
 }

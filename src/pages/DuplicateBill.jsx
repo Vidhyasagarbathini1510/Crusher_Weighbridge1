@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../api/client.js';
 import CameraPlayer from '../components/CameraPlayer.jsx';
 import Loader from '../components/Loader.jsx';
-import { printTicket, getSelectedTemplate, getDcPrintTemplate } from '../utils/printHelper.js';
+import { printTicket, getSelectedTemplate, getDcPrintTemplate, getGatePassTemplate } from '../utils/printHelper.js';
 import {
   DUPLICATE_BILL_MODES,
   PRINT_ONCE_MODES,
@@ -129,6 +129,51 @@ export default function DuplicateBill() {
   };
 
   if (!cameras) return <Loader label="Loading weighbridge cameras..." />;
+
+  // The bill as loaded (or as typed in the form), ready for any print format.
+  const buildTicket = () => (
+  loadedMatch ? {
+        ...loadedMatch,
+        dcNum: dcNumber || loadedMatch.dc_num,
+        vehicle: vehicle || loadedMatch.vehicle_no,
+        material: material || loadedMatch.product,
+        party: party || loadedMatch.party,
+        destination: destination || loadedMatch.destination,
+        source: source || loadedMatch.quarry,
+        gross: grossVal || loadedMatch.gross,
+        tare: tareVal || loadedMatch.tare,
+        net: nettVal || loadedMatch.net,
+        transporter: transporter || loadedMatch.transporter,
+        stationary: stationary || loadedMatch.stationary || '',
+        driver: driver || loadedMatch.driver,
+        tareDate: loadedMatch.tare_date || loadedMatch.tareDate,
+        tareTime: loadedMatch.tare_time || loadedMatch.tareTime,
+        tare_date: loadedMatch.tare_date || loadedMatch.tareDate,
+        tare_time: loadedMatch.tare_time || loadedMatch.tareTime,
+        billType: billType,
+        bill_type: billType,
+        gstin: gstin,
+        partyGstin: gstin,
+        isGst: billType === 'GST'
+      } : {
+        dcNum: dcNumber || '1',
+        vehicle: vehicle || 'TEST',
+        material: material || 'Gravel',
+        party: party || 'BMW',
+        destination: destination || 'Stock',
+        source: source || 'BMW',
+        gross: grossVal || '0',
+        tare: tareVal || '0',
+        net: nettVal || '0',
+        transporter: transporter || 'GSM INFRA',
+        stationary: stationary || '',
+        billType: billType,
+        bill_type: billType,
+        gstin: gstin,
+        partyGstin: gstin,
+        isGst: billType === 'GST'
+      }
+  );
 
   return (
     <div className="container-fluid p-0 animate-fade-in" style={{ fontFamily: 'Segoe UI, sans-serif' }}>
@@ -298,47 +343,7 @@ export default function DuplicateBill() {
                     className="btn btn-danger saas-btn px-4" 
                     style={{ backgroundColor: '#ef4444' }}
                     onClick={() => {
-                      const ticket = loadedMatch ? {
-                        ...loadedMatch,
-                        dcNum: dcNumber || loadedMatch.dc_num,
-                        vehicle: vehicle || loadedMatch.vehicle_no,
-                        material: material || loadedMatch.product,
-                        party: party || loadedMatch.party,
-                        destination: destination || loadedMatch.destination,
-                        source: source || loadedMatch.quarry,
-                        gross: grossVal || loadedMatch.gross,
-                        tare: tareVal || loadedMatch.tare,
-                        net: nettVal || loadedMatch.net,
-                        transporter: transporter || loadedMatch.transporter,
-                        stationary: stationary || loadedMatch.stationary || '',
-                        driver: driver || loadedMatch.driver,
-                        tareDate: loadedMatch.tare_date || loadedMatch.tareDate,
-                        tareTime: loadedMatch.tare_time || loadedMatch.tareTime,
-                        tare_date: loadedMatch.tare_date || loadedMatch.tareDate,
-                        tare_time: loadedMatch.tare_time || loadedMatch.tareTime,
-                        billType: billType,
-                        bill_type: billType,
-                        gstin: gstin,
-                        partyGstin: gstin,
-                        isGst: billType === 'GST'
-                      } : {
-                        dcNum: dcNumber || '1',
-                        vehicle: vehicle || 'TEST',
-                        material: material || 'Gravel',
-                        party: party || 'BMW',
-                        destination: destination || 'Stock',
-                        source: source || 'BMW',
-                        gross: grossVal || '0',
-                        tare: tareVal || '0',
-                        net: nettVal || '0',
-                        transporter: transporter || 'GSM INFRA',
-                        stationary: stationary || '',
-                        billType: billType,
-                        bill_type: billType,
-                        gstin: gstin,
-                        partyGstin: gstin,
-                        isGst: billType === 'GST'
-                      };
+                      const ticket = buildTicket();
                       printTicket(ticket, getSelectedTemplate(), 'TICKET');
                       if (printOnceHideMode === PRINT_ONCE_MODES.HIDE) {
                         setIsPrinted(true);
@@ -352,47 +357,7 @@ export default function DuplicateBill() {
                     type="button" 
                     className="btn btn-dark saas-btn px-3"
                     onClick={() => {
-                      const ticket = loadedMatch ? {
-                        ...loadedMatch,
-                        dcNum: dcNumber || loadedMatch.dc_num,
-                        vehicle: vehicle || loadedMatch.vehicle_no,
-                        material: material || loadedMatch.product,
-                        party: party || loadedMatch.party,
-                        destination: destination || loadedMatch.destination,
-                        source: source || loadedMatch.quarry,
-                        gross: grossVal || loadedMatch.gross,
-                        tare: tareVal || loadedMatch.tare,
-                        net: nettVal || loadedMatch.net,
-                        transporter: transporter || loadedMatch.transporter,
-                        stationary: stationary || loadedMatch.stationary || '',
-                        driver: driver || loadedMatch.driver,
-                        tareDate: loadedMatch.tare_date || loadedMatch.tareDate,
-                        tareTime: loadedMatch.tare_time || loadedMatch.tareTime,
-                        tare_date: loadedMatch.tare_date || loadedMatch.tareDate,
-                        tare_time: loadedMatch.tare_time || loadedMatch.tareTime,
-                        billType: billType,
-                        bill_type: billType,
-                        gstin: gstin,
-                        partyGstin: gstin,
-                        isGst: billType === 'GST'
-                      } : {
-                        dcNum: dcNumber || '1',
-                        vehicle: vehicle || 'TEST',
-                        material: material || 'Gravel',
-                        party: party || 'BMW',
-                        destination: destination || 'Stock',
-                        source: source || 'BMW',
-                        gross: grossVal || '0',
-                        tare: tareVal || '0',
-                        net: nettVal || '0',
-                        transporter: transporter || 'GSM INFRA',
-                        stationary: stationary || '',
-                        billType: billType,
-                        bill_type: billType,
-                        gstin: gstin,
-                        partyGstin: gstin,
-                        isGst: billType === 'GST'
-                      };
+                      const ticket = buildTicket();
                       printTicket(ticket, getDcPrintTemplate(), 'DC');
                       if (printOnceHideMode === PRINT_ONCE_MODES.HIDE) {
                         setIsPrinted(true);
@@ -401,6 +366,19 @@ export default function DuplicateBill() {
                     }}
                   >
                     DC Print
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary saas-btn px-3"
+                    onClick={() => {
+                      printTicket(buildTicket(), getGatePassTemplate(), 'GATE_PASS');
+                      if (printOnceHideMode === PRINT_ONCE_MODES.HIDE) {
+                        setIsPrinted(true);
+                        showNotice('Gate Pass sent successfully! Print button hidden as per single-print setting.', 'success');
+                      }
+                    }}
+                  >
+                    Gate Pass
                   </button>
                 </div>
               ) : (

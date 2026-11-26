@@ -43,19 +43,9 @@ const TEMPLATE_CATALOGUE_RAW = [
   // The Crystal Reports designs come first — these are the layouts the site
   // already prints, so they are what an operator is normally looking for.
   ...RPT_TEMPLATE_CATALOGUE,
-  { id: 'TEMPLATE 1 - CLASSIC BLUE', name: 'Classic Blue', detail: 'Blue header band, full field grid', paper: 'A5' },
-  { id: 'TEMPLATE 2 - MODERN MINIMAL', name: 'Modern Minimal', detail: 'Clean layout with QR code', paper: 'A5' },
-  { id: 'TEMPLATE 3 - INDUSTRIAL STYLE', name: 'Industrial', detail: 'Hazard stripe header', paper: 'A5' },
-  { id: 'TEMPLATE 4 - PROFESSIONAL CORPORATE', name: 'Corporate', detail: 'Hex badge, formal look', paper: 'A5' },
-  { id: 'TEMPLATE 5 - COMPACT RECEIPT STYLE', name: 'Compact Receipt', detail: 'Dotted receipt style', paper: 'Slip' },
+  { id: 'THERMAL-80-SLIP', name: 'Thermal Slip 80mm (with QR)', detail: 'Narrow 3-inch receipt slip with QR code — for thermal printers (Loading Slip / Gate Pass)', paper: '80mm' },
+  { id: 'THERMAL-80-NEAT', name: 'Thermal Slip 80mm — Neat Boxed (with QR)', detail: 'Boxed 3-inch slip with title bar, dotted rows, weights block, QR and signature lines — for thermal printers', paper: '80mm' },
   { id: 'TEMPLATE 7 - AMR INFRA', name: 'AMR INFRA (A4 Dual Slip with CCTV Images)', detail: '2-Up A4 layout with vehicle CCTV camera snapshots', paper: 'A4' },
-  { id: 'IMAGE-4', name: 'Standard Slip', detail: 'Matches the printed sample', paper: 'A5' },
-  { id: 'IMAGE-1', name: 'Minimalist', detail: 'Modern corporate, light rules', paper: 'A5' },
-  { id: 'IMAGE-2', name: 'Industrial Challan', detail: 'Full challan with all fields', paper: 'A5' },
-  { id: 'IMAGE-3', name: 'Dual Weight Certificate', detail: 'Gross and tare certificate', paper: 'A4' },
-  { id: 'IMAGE-5', name: 'Thermal Receipt', detail: 'For 80mm thermal printers', paper: '80mm' },
-  { id: 'IMAGE-6', name: 'Quarry Dispatch Pass', detail: 'Gate pass layout', paper: 'A5' },
-  { id: 'IMAGE-7', name: 'Executive Tax Invoice', detail: 'Invoice with tax summary', paper: 'A4' },
   { id: 'IMAGE-8', name: 'Delivery Challan Dual A5 (Photo Exact Match)', detail: 'Twin side-by-side Delivery Challan slips on A5 paper matching printed sample photo', paper: 'A5' },
   { id: 'IMAGE-9', name: 'IMAGE-9 (Weighment Slip 2-Up A5 Vertical Photo Match)', detail: 'Twin weighment slips vertically on A5 paper matching printed sample photo', paper: 'A5 P' },
   { id: 'RAW', name: 'Dot-Matrix Slip', detail: 'ESC/P text, 5in continuous form, auto form feed', paper: 'RAW' },
@@ -204,6 +194,10 @@ export default function Settings() {
     company: 'Icom'
   });
 
+  // Relay box (Arduino) port, used so RFID scans can switch the relay.
+  // Empty = send through the Unmanned port as before.
+  const [signalSettings, setSignalSettings] = useState({ enabled: false, comPort: '', baudRate: '9600', rfidMode: 'verify' });
+
   // 3. RFID Settings State
   const [rfidSettings, setRfidSettings] = useState({
     scaleType: 'serial',
@@ -230,6 +224,40 @@ export default function Settings() {
 
   // Footer display visibility state ('show' | 'hide')
   const [footerVisibility, setFooterVisibility] = useState('show');
+
+  // Which connections are switched on (Settings > Communication). All three are on until changed.
+  const [enabledConns, setEnabledConns] = useState({ serial: true, unmanned: true, rfid: true });
+  const [connStatus, setConnStatus] = useState({ unmanned: null, rfid: null });
+  const connCount = Object.values(enabledConns).filter(Boolean).length;
+  const connCol = connCount === 2 ? 'col-12 col-md-6' : 'col-12 col-md-4';
+  useEffect(() => {
+    const offStatus = window.electronAPI && window.electronAPI.onConnectionStatus
+      ? window.electronAPI.onConnectionStatus((d) => {
+          if (d && (d.device === 'unmanned' || d.device === 'rfid')) {
+            setConnStatus(prev => ({ ...prev, [d.device]: d.disabled ? null : !!d.connected }));
+          }
+        })
+      : null;
+    // Footer Bar switched on automatically when Unmanned / RFID connects
+    const onFooter = (e) => {
+      if (e && e.detail && e.detail.visibility) setFooterVisibility(e.detail.visibility);
+    };
+    window.addEventListener('footer-visibility-changed', onFooter);
+    return () => {
+      if (offStatus) offStatus();
+      window.removeEventListener('footer-visibility-changed', onFooter);
+    };
+  }, []);
+  const toggleConn = async (key) => {
+    const next = { ...enabledConns, [key]: !enabledConns[key] };
+    setEnabledConns(next);
+    try {
+      await api.saveSetting(`conn_${key}_enabled`, next[key] ? 'true' : 'false');
+    } catch (err) {
+      setEnabledConns(enabledConns);
+      setMsg(`Error saving connection selection: ${err.message}`);
+    }
+  };
 
   // Royalty Rates state
   const [govRoyaltyRate, setGovRoyaltyRate] = useState(localStorage.getItem('noris_royalty_gov_rate') || '0');
@@ -494,6 +522,20 @@ export default function Settings() {
     setTimeout(() => setMsg(''), 4000);
   };
 
+  // Relay / signal (Arduino): turned on here, and the port choices then appear on
+  // the Connection cards. Turning it off clears the saved relay port.
+  const handleToggleRelay = async (enabled) => {
+    setSignalSettings(prev => ({ ...prev, enabled, comPort: prev.comPort || '__RFID__' }));
+    try {
+      await api.saveSetting('relay_enabled', enabled ? 'true' : 'false');
+      if (!enabled) await api.saveSetting('signalComPort', '');
+    } catch (e) {
+      console.error('[Settings] Could not save the relay switch:', e);
+    }
+    setMsg(enabled ? 'Relay / signal turned ON. Choose its port on the Connection cards.' : 'Relay / signal turned OFF.');
+    setTimeout(() => setMsg(''), 4000);
+  };
+
   // Boulders Weighment Screen Layout State ('compact' = New Type screen-fit without scroll, 'classic' = Old Design)
   const [bouldersLayoutDesign, setBouldersLayoutDesign] = useState(
     () => localStorage.getItem('noris_boulders_layout_design') || 'compact'
@@ -571,6 +613,9 @@ export default function Settings() {
             setCardCooldownMinutes(mins);
             localStorage.setItem('noris_card_cooldown_minutes', mins);
           }
+          if (s.boulder_auto_min_gross !== undefined && s.boulder_auto_min_gross !== '') {
+            setAutoMinGross(String(s.boulder_auto_min_gross));
+          }
           if (s.enable_cash_parties !== undefined) {
             const en = String(s.enable_cash_parties).toLowerCase() === 'true' || s.enable_cash_parties === '1' || s.enable_cash_parties === true;
             setEnableCashParties(en);
@@ -610,6 +655,22 @@ export default function Settings() {
     } catch (err) {
       console.error('Error saving card cooldown setting:', err);
       setMsg(`Error saving card cooldown setting: ${err.message}`);
+    }
+    setTimeout(() => setMsg(''), 4000);
+  };
+
+  // RFID Boulders auto-weigh: minimum gross (kg) before a record is submitted. Stored in the DB.
+  const AUTO_GROSS_PRESETS = ['20000', '30000', '35000', '40000', '45000', '50000'];
+  const [autoMinGross, setAutoMinGross] = useState('40000');
+  const [autoGrossCustom, setAutoGrossCustom] = useState(false);
+  const saveAutoMinGross = async (val) => {
+    const kg = Math.max(1, parseInt(val, 10) || 40000);
+    setAutoMinGross(String(kg));
+    try {
+      await api.saveSetting('boulder_auto_min_gross', String(kg));
+      setMsg(`✔ RFID auto-weigh: records are submitted only when gross is above ${kg} kg.`);
+    } catch (err) {
+      setMsg(`Error saving auto-weigh minimum: ${err.message}`);
     }
     setTimeout(() => setMsg(''), 4000);
   };
@@ -830,6 +891,13 @@ export default function Settings() {
           company: s.unmannedProtocol || 'Icom'
         });
 
+        setSignalSettings({
+          enabled: s.relay_enabled === 'true' || (s.relay_enabled === undefined && !!s.signalComPort),
+          comPort: s.signalComPort || '',
+          baudRate: s.signalBaudRate || '9600',
+          rfidMode: s.rfidSignalMode === 'immediate' ? 'immediate' : 'verify'
+        });
+
         setRfidSettings({
           scaleType: s.rfidScaleType || 'serial',
           scaleIp: s.rfidScaleIp || '192.168.0.52',
@@ -841,6 +909,11 @@ export default function Settings() {
         if (s.footer_visibility) {
           setFooterVisibility(s.footer_visibility);
         }
+        setEnabledConns({
+          serial: s.conn_serial_enabled !== 'false',
+          unmanned: s.conn_unmanned_enabled !== 'false',
+          rfid: s.conn_rfid_enabled !== 'false'
+        });
 
 
       }
@@ -867,7 +940,10 @@ export default function Settings() {
       await api.saveSetting('unmannedComPort', unmannedSettings.comPort);
       await api.saveSetting('unmannedBaudRate', unmannedSettings.baudRate);
       await api.saveSetting('unmannedProtocol', unmannedSettings.company);
-      setMsg(`Unmanned Scale settings saved: Connection type is ${unmannedSettings.scaleType.toUpperCase()}`);
+      await api.saveSetting('signalComPort', signalSettings.enabled ? signalSettings.comPort : '');
+      await api.saveSetting('signalBaudRate', signalSettings.baudRate);
+      setMsg(`Unmanned Scale settings saved: Connection type is ${unmannedSettings.scaleType.toUpperCase()}` +
+        (signalSettings.enabled && signalSettings.comPort ? `, relay on ${signalSettings.comPort}` : ''));
     } catch (e) {
       setMsg('Error saving unmanned settings: ' + e.message);
     }
@@ -882,7 +958,11 @@ export default function Settings() {
       await api.saveSetting('rfid_com_port', rfidSettings.comPort);
       await api.saveSetting('rfid_baud_rate', rfidSettings.baudRate);
       await api.saveSetting('rfIdNo', rfidSettings.rfIdNo);
-      setMsg(`RFID settings saved: Port ${rfidSettings.comPort} (${rfidSettings.baudRate} baud)`);
+      await api.saveSetting('rfidSignalMode', signalSettings.rfidMode);
+      await api.saveSetting('signalComPort', signalSettings.enabled ? signalSettings.comPort : '');
+      await api.saveSetting('signalBaudRate', signalSettings.baudRate);
+      setMsg(`RFID settings saved: Port ${rfidSettings.comPort} (${rfidSettings.baudRate} baud)` +
+        (signalSettings.enabled && signalSettings.comPort ? `, relay on ${signalSettings.comPort}` : ''));
     } catch (e) {
       setMsg('Error saving RFID settings: ' + e.message);
     }
@@ -1606,7 +1686,6 @@ export default function Settings() {
 
   const tabs = [
     { id: 'vehicle_options', label: '🚚 Vehicle & Workflow' },
-    { id: 'network', label: '🌐 Network & Multi-PC' },
     { id: 'dc_sequence', label: '🔢 DC Sequence' },
     { id: 'comm', label: 'Communication' },
     { id: 'royalty', label: '👑 Royalty Rates' },
@@ -2509,6 +2588,36 @@ export default function Settings() {
               </div>
             </div>
 
+            {/* Relay / Signal (Arduino) Setting */}
+            <div className="mt-4 pt-3 border-top">
+              <div className="d-flex justify-content-between align-items-center mb-2">
+                <div>
+                  <h6 className="fw-bold mb-1" style={{ color: 'var(--ink)' }}>🚦 Relay / Signal (Arduino)</h6>
+                  <p className="text-muted mb-0 small">
+                    Turn on if a relay box is connected for the green / red signal. The port choices then appear on the RFID and Unmanned Connection cards. Turn off to remove them.
+                  </p>
+                </div>
+                <div className="btn-group btn-group-sm" role="group">
+                  <button
+                    type="button"
+                    className={`btn ${signalSettings.enabled ? 'btn-success active fw-bold' : 'btn-outline-secondary'}`}
+                    onClick={() => handleToggleRelay(true)}
+                    style={{ fontSize: '0.82rem', padding: '0.35rem 0.9rem' }}
+                  >
+                    ✔ Connected
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${!signalSettings.enabled ? 'btn-secondary active fw-bold' : 'btn-outline-secondary'}`}
+                    onClick={() => handleToggleRelay(false)}
+                    style={{ fontSize: '0.82rem', padding: '0.35rem 0.9rem' }}
+                  >
+                    ✖ Not used
+                  </button>
+                </div>
+              </div>
+            </div>
+
             {/* DC Number Display Setting */}
             <div className="mt-4 pt-3 border-top">
               <div className="d-flex justify-content-between align-items-center mb-2">
@@ -3125,140 +3234,51 @@ export default function Settings() {
               )}
             </div>
 
-          </div>
-        </div>
-      )}
-
-
-      {/* TAB 0: Network & Multi-PC Setup */}
-      {activeTab === 'network' && (
-        <div className="row g-3">
-          <div className="col-12 col-lg-9">
-            <div className="card shadow-sm border-0" style={{ borderRadius: '8px', overflow: 'hidden', background: '#ffffff', border: '1px solid var(--line)' }}>
-              <div className="card-header border-0 py-2.5 px-3 d-flex justify-content-between align-items-center" style={{ backgroundColor: 'var(--surface-2)', borderBottom: '1.5px solid var(--line-soft)' }}>
-                <span className="fw-bold" style={{ color: 'var(--ink)', fontSize: '0.88rem' }}>🌐 LAN Multi-PC Network Architecture</span>
-                <span className={`badge ${netConfig.mode === 'HOST' ? 'bg-success-subtle text-success border-success-subtle' : 'bg-primary-subtle text-primary border-primary-subtle'}`} style={{ fontSize: '0.72rem' }}>
-                  Active Mode: {netConfig.mode}
-                </span>
-              </div>
-              <div className="card-body p-4 d-flex flex-column gap-3">
-                
-                {/* Role Selector Cards */}
-                <div>
-                  <label className="form-label fw-bold text-dark mb-2" style={{ fontSize: '0.85rem' }}>Select This PC's Network Role:</label>
-                  <div className="row g-3">
-                    <div className="col-12 col-md-6">
-                      <div 
-                        className={`p-3 rounded-3 border cursor-pointer transition-all ${netConfig.mode === 'HOST' ? 'border-success bg-success-subtle text-dark shadow-sm' : 'border-secondary-subtle bg-light text-secondary'}`}
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => setNetConfig({ ...netConfig, mode: 'HOST' })}
-                      >
-                        <div className="d-flex align-items-center gap-2 mb-1">
-                          <input type="radio" name="netMode" checked={netConfig.mode === 'HOST'} onChange={() => setNetConfig({ ...netConfig, mode: 'HOST' })} />
-                          <span className="fw-bold" style={{ fontSize: '0.9rem' }}>🖥️ HOST / SERVER PC</span>
-                        </div>
-                        <p className="mb-0 text-muted" style={{ fontSize: '0.78rem' }}>
-                          This computer holds the central SQLite database (<code>weighbridge.db</code>) and hosts the LAN server for other PCs.
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="col-12 col-md-6">
-                      <div 
-                        className={`p-3 rounded-3 border cursor-pointer transition-all ${netConfig.mode === 'CLIENT' ? 'border-primary bg-primary-subtle text-dark shadow-sm' : 'border-secondary-subtle bg-light text-secondary'}`}
-                        style={{ cursor: 'pointer' }}
-                        onClick={() => setNetConfig({ ...netConfig, mode: 'CLIENT' })}
-                      >
-                        <div className="d-flex align-items-center gap-2 mb-1">
-                          <input type="radio" name="netMode" checked={netConfig.mode === 'CLIENT'} onChange={() => setNetConfig({ ...netConfig, mode: 'CLIENT' })} />
-                          <span className="fw-bold" style={{ fontSize: '0.9rem' }}>💻 CLIENT PC</span>
-                        </div>
-                        <p className="mb-0 text-muted" style={{ fontSize: '0.78rem' }}>
-                          This computer connects over the local network (LAN) to PC 1 (Host) to save and read weighbridge data.
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Host IP Address Input (visible if CLIENT) */}
-                {netConfig.mode === 'CLIENT' && (
-                  <div className="p-3 bg-light rounded-3 border border-secondary-subtle">
-                    <h6 className="fw-bold mb-2 text-dark" style={{ fontSize: '0.85rem' }}>🔗 Host PC Connection Details</h6>
-                    <div className="row g-2 align-items-center">
-                      <div className="col-12 col-md-7">
-                        <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>Host PC IP Address</label>
-                        <input 
-                          type="text" 
-                          className="form-control form-control-sm border-secondary-subtle fw-bold" 
-                          value={netConfig.hostIp} 
-                          onChange={(e) => setNetConfig({ ...netConfig, hostIp: e.target.value })} 
-                          placeholder="e.g. 192.168.1.100" 
-                        />
-                      </div>
-                      <div className="col-12 col-md-5">
-                        <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>LAN Port</label>
-                        <input 
-                          type="number" 
-                          className="form-control form-control-sm border-secondary-subtle" 
-                          value={netConfig.hostPort} 
-                          onChange={(e) => setNetConfig({ ...netConfig, hostPort: Number(e.target.value) || 5000 })} 
-                        />
-                      </div>
-                    </div>
-
-                    <div className="mt-3 d-flex align-items-center gap-2">
-                      <button 
-                        type="button" 
-                        className="btn btn-sm btn-outline-primary fw-semibold px-3" 
-                        onClick={handleTestNetworkConnection}
-                        disabled={netTestStatus?.testing}
-                      >
-                        {netTestStatus?.testing ? 'Testing...' : '⚡ Test Connection to Host'}
-                      </button>
-                    </div>
-
-                    {netTestStatus && (
-                      <div className={`mt-2 alert ${netTestStatus.success ? 'alert-success' : 'alert-danger'} py-1.5 px-2.5 mb-0`} style={{ fontSize: '0.78rem' }}>
-                        {netTestStatus.msg}
-                      </div>
-                    )}
+            {/* RFID Boulders auto-weigh minimum gross */}
+            <div className="mt-4 pt-3 border-top">
+              <h6 className="fw-bold mb-1" style={{ color: 'var(--ink)' }}>⚖️ RFID Auto-Weigh Minimum Gross</h6>
+              <p className="text-muted mb-2 small">
+                After an RFID scan the weight is checked again after 5 seconds. The Boulders record is submitted only when the stable gross is <b>above</b> this value.
+              </p>
+              <div className="d-flex flex-wrap align-items-center gap-3">
+                <select
+                  className="form-select form-select-sm fw-bold"
+                  style={{ width: '170px' }}
+                  value={autoGrossCustom || !AUTO_GROSS_PRESETS.includes(autoMinGross) ? 'custom' : autoMinGross}
+                  onChange={(e) => {
+                    if (e.target.value === 'custom') setAutoGrossCustom(true);
+                    else { setAutoGrossCustom(false); saveAutoMinGross(e.target.value); }
+                  }}
+                >
+                  {AUTO_GROSS_PRESETS.map((v) => (
+                    <option key={v} value={v}>{Number(v).toLocaleString()} kg{v === '40000' ? ' (Default)' : ''}</option>
+                  ))}
+                  <option value="custom">Custom...</option>
+                </select>
+                {(autoGrossCustom || !AUTO_GROSS_PRESETS.includes(autoMinGross)) && (
+                  <div className="d-flex align-items-center gap-2 animate-fade-in">
+                    <input
+                      type="number"
+                      min="1"
+                      className="form-control form-control-sm font-monospace fw-bold text-center"
+                      style={{ width: '110px' }}
+                      value={autoMinGross}
+                      onChange={(e) => setAutoMinGross(e.target.value)}
+                      onBlur={() => saveAutoMinGross(autoMinGross)}
+                      onKeyDown={(e) => { if (e.key === 'Enter') saveAutoMinGross(autoMinGross); }}
+                    />
+                    <span className="small text-muted">kg</span>
+                    <button type="button" className="btn btn-sm btn-primary py-1 px-2.5 fw-semibold" style={{ fontSize: '0.78rem' }} onClick={() => saveAutoMinGross(autoMinGross)}>
+                      Save
+                    </button>
                   </div>
                 )}
-
-                {/* Local IPs Info for Host PC */}
-                {netConfig.mode === 'HOST' && (
-                  <div className="p-3 bg-success-subtle rounded-3 border border-success-subtle text-success-emphasis">
-                    <h6 className="fw-bold mb-1" style={{ fontSize: '0.85rem' }}>📡 Local Network Addresses for this Host PC</h6>
-                    <p className="mb-2 text-secondary" style={{ fontSize: '0.78rem' }}>
-                      Share one of these IP addresses with Client PCs on your LAN so they can connect to this machine:
-                    </p>
-                    <div className="d-flex flex-wrap gap-2">
-                      {netConfig.localIps && netConfig.localIps.length > 0 ? (
-                        netConfig.localIps.map((ip, idx) => (
-                          <span key={idx} className="badge bg-white text-dark border px-2.5 py-1.5 fs-7 font-monospace shadow-sm">
-                            {ip.interface}: <strong>{ip.address}</strong> (Port {netConfig.hostPort})
-                          </span>
-                        ))
-                      ) : (
-                        <span className="badge bg-white text-dark border px-2">127.0.0.1 (Port {netConfig.hostPort})</span>
-                      )}
-                    </div>
-                  </div>
-                )}
-
-                <div className="pt-2">
-                  <button type="button" className="btn btn-sm btn-success fw-bold px-4 py-2 shadow-sm" onClick={handleSaveNetworkConfig}>
-                    💾 Save Network Configuration
-                  </button>
-                </div>
-
               </div>
             </div>
+
           </div>
         </div>
       )}
-
 
 
       {/* TAB: DC Sequence Settings */}
@@ -3430,8 +3450,42 @@ export default function Settings() {
       {/* TAB 1: Communication (Enterprise Side-by-Side Card Layout) */}
       {activeTab === 'comm' && (
         <div className="row g-3">
+          {/* Which connections to use: any combination */}
+          <div className="col-12">
+            <div className="conn-picker">
+              <div className="conn-picker-title">Connections to use</div>
+              <div className="conn-picker-row">
+                {[
+                  ['serial', '🔌', 'Serial Port', 'Weighbridge scale', isConnected],
+                  ['unmanned', '⚖️', 'Unmanned Serial Port', 'Auto weigh box', connStatus.unmanned],
+                  ['rfid', '📇', 'RFID Serial Port', 'Card scanner', connStatus.rfid]
+                ].map(([key, icon, label, sub, live]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="checkbox"
+                    aria-checked={enabledConns[key]}
+                    className={`conn-chip ${enabledConns[key] ? 'is-on' : ''}`}
+                    onClick={() => toggleConn(key)}
+                  >
+                    <span className="conn-chip-check">{enabledConns[key] ? '✓' : ''}</span>
+                    <span className="conn-chip-icon">{icon}</span>
+                    <span className="conn-chip-text">
+                      <b>{label}</b>
+                      <small>{sub}</small>
+                    </span>
+                    {enabledConns[key] && (
+                      <span className={`conn-dot ${live ? 'is-live' : ''}`} title={live ? 'Connected' : 'Not connected'} />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
           {/* Card 1: Serial Port */}
-          <div className="col-12 col-md-4">
+          {enabledConns.serial && (
+          <div className={connCol}>
             <div className="card h-100 shadow-sm border-0" style={{ borderRadius: '8px', overflow: 'hidden', background: '#ffffff', border: '1px solid var(--line)' }}>
               <div className="card-header border-0 py-2.5 px-3 d-flex justify-content-between align-items-center" style={{ backgroundColor: 'var(--surface-2)', borderBottom: '1.5px solid var(--line-soft)' }}>
                 <span className="fw-bold" style={{ color: 'var(--ink)', fontSize: '0.88rem' }}>🔌 Serial Port</span>
@@ -3510,8 +3564,11 @@ export default function Settings() {
             </div>
           </div>
 
+          )}
+
           {/* Card 2: Unmanned Serial Port */}
-          <div className="col-12 col-md-4">
+          {enabledConns.unmanned && (
+          <div className={connCol}>
             <div className="card h-100 shadow-sm border-0" style={{ borderRadius: '8px', overflow: 'hidden', background: '#ffffff', border: '1px solid var(--line)' }}>
               <div className="card-header border-0 py-2.5 px-3 d-flex justify-content-between align-items-center" style={{ backgroundColor: 'var(--surface-2)', borderBottom: '1.5px solid var(--line-soft)' }}>
                 <span className="fw-bold" style={{ color: 'var(--ink)', fontSize: '0.88rem' }}>⚖️ Unmanned Serial Port</span>
@@ -3573,6 +3630,31 @@ export default function Settings() {
                     <option value="Generic">Generic ASCII (CR/LF / ETX)</option>
                   </select>
                 </div>
+                {signalSettings.enabled && (
+                <div className="border-top pt-2">
+                  <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>🚦 Relay / Signal Port (Arduino)</label>
+                  <select className="form-select form-select-sm border-secondary-subtle mb-2" value={signalSettings.comPort || '__RFID__'} onChange={(e) => setSignalSettings({ ...signalSettings, comPort: e.target.value })}>
+                    <option value="__RFID__">🔁 Same port as the RFID reader (single port)</option>
+                    {signalSettings.comPort && signalSettings.comPort !== '__RFID__' && !availablePorts.includes(signalSettings.comPort) && (
+                      <option value={signalSettings.comPort}>{signalSettings.comPort} (Not Detected)</option>
+                    )}
+                    {availablePorts.map((port) => (
+                      <option key={port} value={port}>{port}</option>
+                    ))}
+                  </select>
+                  {signalSettings.comPort !== '__RFID__' && signalSettings.comPort !== '' && (
+                    <select className="form-select form-select-sm border-secondary-subtle" value={signalSettings.baudRate} onChange={(e) => setSignalSettings({ ...signalSettings, baudRate: e.target.value })}>
+                      {BAUD_RATES.map((rate) => (
+                        <option key={rate} value={rate}>{rate} baud</option>
+                      ))}
+                    </select>
+                  )}
+                  <div className="text-muted mt-1" style={{ fontSize: '0.7rem' }}>
+                    Off: signals go through the Unmanned port. On: pick the Arduino's COM port, or the same port as the RFID reader if one device does both. The same setting appears on the RFID card. Turn it on or off in Vehicle & Workflow.
+                  </div>
+                </div>
+              )}
+
                 <div className="mt-auto pt-2">
                   <button className="btn btn-sm btn-primary w-100 fw-semibold py-1.5" onClick={handleSaveUnmannedSettings}>
                     💾 Save Unmanned Port
@@ -3582,8 +3664,11 @@ export default function Settings() {
             </div>
           </div>
 
+          )}
+
           {/* Card 3: Unmanned RFID Serial Port */}
-          <div className="col-12 col-md-4">
+          {enabledConns.rfid && (
+          <div className={connCol}>
             <div className="card h-100 shadow-sm border-0" style={{ borderRadius: '8px', overflow: 'hidden', background: '#ffffff', border: '1px solid var(--line)' }}>
               <div className="card-header border-0 py-2.5 px-3 d-flex justify-content-between align-items-center" style={{ backgroundColor: 'var(--surface-2)', borderBottom: '1.5px solid var(--line-soft)' }}>
                 <span className="fw-bold" style={{ color: 'var(--ink)', fontSize: '0.88rem' }}>📇 RFID Serial Port</span>
@@ -3641,6 +3726,39 @@ export default function Settings() {
                   </>
                 )}
 
+                {signalSettings.enabled && (
+                <div className="border-top pt-2">
+                  <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>🚦 Relay / Signal Port (Arduino)</label>
+                  <select className="form-select form-select-sm border-secondary-subtle mb-2" value={signalSettings.comPort || '__RFID__'} onChange={(e) => setSignalSettings({ ...signalSettings, comPort: e.target.value })}>
+                    <option value="__RFID__">🔁 Same port as the RFID reader (single port)</option>
+                    {signalSettings.comPort && signalSettings.comPort !== '__RFID__' && !availablePorts.includes(signalSettings.comPort) && (
+                      <option value={signalSettings.comPort}>{signalSettings.comPort} (Not Detected)</option>
+                    )}
+                    {availablePorts.map((port) => (
+                      <option key={port} value={port}>{port}</option>
+                    ))}
+                  </select>
+                  {signalSettings.comPort !== '__RFID__' && signalSettings.comPort !== '' && (
+                    <select className="form-select form-select-sm border-secondary-subtle" value={signalSettings.baudRate} onChange={(e) => setSignalSettings({ ...signalSettings, baudRate: e.target.value })}>
+                      {BAUD_RATES.map((rate) => (
+                        <option key={rate} value={rate}>{rate} baud</option>
+                      ))}
+                    </select>
+                  )}
+                  <div className="text-muted mt-1" style={{ fontSize: '0.7rem' }}>
+                    Two separate ports: pick the Arduino's COM port. One port for both: pick "Same port as the RFID reader". Must not be the scale's port. Turn it on or off in Vehicle & Workflow.
+                  </div>
+                  <label className="form-label fw-semibold text-secondary mt-2 mb-1" style={{ fontSize: '0.78rem' }}>When a registered card is scanned</label>
+                  <select className="form-select form-select-sm border-secondary-subtle" value={signalSettings.rfidMode} onChange={(e) => setSignalSettings({ ...signalSettings, rfidMode: e.target.value })}>
+                    <option value="verify">Green after the weight check passes (default)</option>
+                    <option value="immediate">Green immediately, like the Unmanned reader</option>
+                  </select>
+                  <div className="text-muted mt-1" style={{ fontSize: '0.7rem' }}>
+                    Immediate: the gate opens as soon as a valid card is read. If the weight check then fails, the signal goes back to red.
+                  </div>
+                </div>
+              )}
+
                 <div className="mt-auto pt-2">
                   <button className="btn btn-sm btn-primary w-100 fw-semibold py-1.5" onClick={handleSaveRfidSettings}>
                     💾 Save RFID Settings
@@ -3649,6 +3767,8 @@ export default function Settings() {
               </div>
             </div>
           </div>
+
+          )}
 
           {/* Card 4: Cloud Sync & Company ID Settings */}
           <div className="col-12 col-md-4">
@@ -3863,18 +3983,147 @@ export default function Settings() {
         </div>
       )}
 
+      {/* Network & Multi-PC Setup (shown in the Communication tab) */}
+      {activeTab === 'comm' && (
+        <div className="row g-3">
+          <div className="col-12 col-lg-9">
+            <div className="card shadow-sm border-0" style={{ borderRadius: '8px', overflow: 'hidden', background: '#ffffff', border: '1px solid var(--line)' }}>
+              <div className="card-header border-0 py-2.5 px-3 d-flex justify-content-between align-items-center" style={{ backgroundColor: 'var(--surface-2)', borderBottom: '1.5px solid var(--line-soft)' }}>
+                <span className="fw-bold" style={{ color: 'var(--ink)', fontSize: '0.88rem' }}>🌐 LAN Multi-PC Network Architecture</span>
+                <span className={`badge ${netConfig.mode === 'HOST' ? 'bg-success-subtle text-success border-success-subtle' : 'bg-primary-subtle text-primary border-primary-subtle'}`} style={{ fontSize: '0.72rem' }}>
+                  Active Mode: {netConfig.mode}
+                </span>
+              </div>
+              <div className="card-body p-4 d-flex flex-column gap-3">
+                
+                {/* Role Selector Cards */}
+                <div>
+                  <label className="form-label fw-bold text-dark mb-2" style={{ fontSize: '0.85rem' }}>Select This PC's Network Role:</label>
+                  <div className="row g-3">
+                    <div className="col-12 col-md-6">
+                      <div 
+                        className={`p-3 rounded-3 border cursor-pointer transition-all ${netConfig.mode === 'HOST' ? 'border-success bg-success-subtle text-dark shadow-sm' : 'border-secondary-subtle bg-light text-secondary'}`}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => setNetConfig({ ...netConfig, mode: 'HOST' })}
+                      >
+                        <div className="d-flex align-items-center gap-2 mb-1">
+                          <input type="radio" name="netMode" checked={netConfig.mode === 'HOST'} onChange={() => setNetConfig({ ...netConfig, mode: 'HOST' })} />
+                          <span className="fw-bold" style={{ fontSize: '0.9rem' }}>🖥️ HOST / SERVER PC</span>
+                        </div>
+                        <p className="mb-0 text-muted" style={{ fontSize: '0.78rem' }}>
+                          This computer holds the central SQLite database (<code>weighbridge.db</code>) and hosts the LAN server for other PCs.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="col-12 col-md-6">
+                      <div 
+                        className={`p-3 rounded-3 border cursor-pointer transition-all ${netConfig.mode === 'CLIENT' ? 'border-primary bg-primary-subtle text-dark shadow-sm' : 'border-secondary-subtle bg-light text-secondary'}`}
+                        style={{ cursor: 'pointer' }}
+                        onClick={() => setNetConfig({ ...netConfig, mode: 'CLIENT' })}
+                      >
+                        <div className="d-flex align-items-center gap-2 mb-1">
+                          <input type="radio" name="netMode" checked={netConfig.mode === 'CLIENT'} onChange={() => setNetConfig({ ...netConfig, mode: 'CLIENT' })} />
+                          <span className="fw-bold" style={{ fontSize: '0.9rem' }}>💻 CLIENT PC</span>
+                        </div>
+                        <p className="mb-0 text-muted" style={{ fontSize: '0.78rem' }}>
+                          This computer connects over the local network (LAN) to PC 1 (Host) to save and read weighbridge data.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Host IP Address Input (visible if CLIENT) */}
+                {netConfig.mode === 'CLIENT' && (
+                  <div className="p-3 bg-light rounded-3 border border-secondary-subtle">
+                    <h6 className="fw-bold mb-2 text-dark" style={{ fontSize: '0.85rem' }}>🔗 Host PC Connection Details</h6>
+                    <div className="row g-2 align-items-center">
+                      <div className="col-12 col-md-7">
+                        <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>Host PC IP Address</label>
+                        <input 
+                          type="text" 
+                          className="form-control form-control-sm border-secondary-subtle fw-bold" 
+                          value={netConfig.hostIp} 
+                          onChange={(e) => setNetConfig({ ...netConfig, hostIp: e.target.value })} 
+                          placeholder="e.g. 192.168.1.100" 
+                        />
+                      </div>
+                      <div className="col-12 col-md-5">
+                        <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>LAN Port</label>
+                        <input 
+                          type="number" 
+                          className="form-control form-control-sm border-secondary-subtle" 
+                          value={netConfig.hostPort} 
+                          onChange={(e) => setNetConfig({ ...netConfig, hostPort: Number(e.target.value) || 5000 })} 
+                        />
+                      </div>
+                    </div>
+
+                    <div className="mt-3 d-flex align-items-center gap-2">
+                      <button 
+                        type="button" 
+                        className="btn btn-sm btn-outline-primary fw-semibold px-3" 
+                        onClick={handleTestNetworkConnection}
+                        disabled={netTestStatus?.testing}
+                      >
+                        {netTestStatus?.testing ? 'Testing...' : '⚡ Test Connection to Host'}
+                      </button>
+                    </div>
+
+                    {netTestStatus && (
+                      <div className={`mt-2 alert ${netTestStatus.success ? 'alert-success' : 'alert-danger'} py-1.5 px-2.5 mb-0`} style={{ fontSize: '0.78rem' }}>
+                        {netTestStatus.msg}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Local IPs Info for Host PC */}
+                {netConfig.mode === 'HOST' && (
+                  <div className="p-3 bg-success-subtle rounded-3 border border-success-subtle text-success-emphasis">
+                    <h6 className="fw-bold mb-1" style={{ fontSize: '0.85rem' }}>📡 Local Network Addresses for this Host PC</h6>
+                    <p className="mb-2 text-secondary" style={{ fontSize: '0.78rem' }}>
+                      Share one of these IP addresses with Client PCs on your LAN so they can connect to this machine:
+                    </p>
+                    <div className="d-flex flex-wrap gap-2">
+                      {netConfig.localIps && netConfig.localIps.length > 0 ? (
+                        netConfig.localIps.map((ip, idx) => (
+                          <span key={idx} className="badge bg-white text-dark border px-2.5 py-1.5 fs-7 font-monospace shadow-sm">
+                            {ip.interface}: <strong>{ip.address}</strong> (Port {netConfig.hostPort})
+                          </span>
+                        ))
+                      ) : (
+                        <span className="badge bg-white text-dark border px-2">127.0.0.1 (Port {netConfig.hostPort})</span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-2">
+                  <button type="button" className="btn btn-sm btn-success fw-bold px-4 py-2 shadow-sm" onClick={handleSaveNetworkConfig}>
+                    💾 Save Network Configuration
+                  </button>
+                </div>
+
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* TAB 2: Clearing (Enterprise Side-by-Side Card Layout) */}
       {activeTab === 'clearing' && (
         <div className="row g-3">
           {/* Card 1: Memory Clear */}
-          <div className="col-12 col-md-6">
-            <div className="card h-100 shadow-sm border-0" style={{ borderRadius: '8px', overflow: 'hidden', background: '#ffffff', border: '1px solid var(--line)' }}>
+          <div className="col-12">
+            <div className="card shadow-sm border-0" style={{ borderRadius: '8px', overflow: 'hidden', background: '#ffffff', border: '1px solid var(--line)' }}>
               <div className="card-header border-0 py-2.5 px-3 d-flex justify-content-between align-items-center" style={{ backgroundColor: 'var(--surface-2)', borderBottom: '1.5px solid var(--line-soft)' }}>
                 <span className="fw-bold text-danger" style={{ fontSize: '0.88rem' }}>🗑️ Memory Clear</span>
                 <span className="badge bg-danger-subtle text-danger border border-danger-subtle fw-semibold" style={{ fontSize: '0.68rem' }}>Admin Only</span>
               </div>
-              <form onSubmit={handleClearSelectedTable} className="card-body p-3 d-flex flex-column gap-3">
-                <div>
+              <form onSubmit={handleClearSelectedTable} className="card-body p-3 d-flex flex-wrap align-items-end gap-3">
+                <div style={{ flex: '2 1 320px' }}>
                   <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>Select Table</label>
                   <select 
                     className="form-select form-select-sm border-secondary-subtle"
@@ -3891,7 +4140,7 @@ export default function Settings() {
                     <option value="all">Reset All Tables</option>
                   </select>
                 </div>
-                <div>
+                <div style={{ flex: '1.5 1 260px' }}>
                   <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>Admin Password</label>
                   <input 
                     type="password" 
@@ -3902,48 +4151,9 @@ export default function Settings() {
                     required
                   />
                 </div>
-                <div className="mt-auto pt-2">
+                <div style={{ flex: '0 0 220px' }}>
                   <button type="submit" className="btn btn-sm btn-danger w-100 fw-semibold py-1.5" disabled={isClearing}>
                     {isClearing ? 'Clearing, please wait...' : '⚠️ Clear Selected Table'}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
-
-          {/* Card 2: PreTare Delete */}
-          <div className="col-12 col-md-6">
-            <div className="card h-100 shadow-sm border-0" style={{ borderRadius: '8px', overflow: 'hidden', background: '#ffffff', border: '1px solid var(--line)' }}>
-              <div className="card-header border-0 py-2.5 px-3 d-flex justify-content-between align-items-center" style={{ backgroundColor: 'var(--surface-2)', borderBottom: '1.5px solid var(--line-soft)' }}>
-                <span className="fw-bold" style={{ color: 'var(--ink)', fontSize: '0.88rem' }}>🔄 PreTare Delete</span>
-                <span className="badge bg-warning-subtle text-warning-emphasis border border-warning-subtle" style={{ fontSize: '0.68rem' }}>Purge Option</span>
-              </div>
-              <form onSubmit={handleSavePreTareSettings} className="card-body p-3 d-flex flex-column gap-3">
-                <div>
-                  <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>Delete Boulders PreTare?</label>
-                  <select 
-                    className="form-select form-select-sm border-secondary-subtle"
-                    value={deleteBouldersPretare}
-                    onChange={(e) => setDeleteBouldersPretare(e.target.value)}
-                  >
-                    <option value="NO">NO</option>
-                    <option value="YES">YES</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>Delete Sales PreTare?</label>
-                  <select 
-                    className="form-select form-select-sm border-secondary-subtle"
-                    value={deleteSalesPretare}
-                    onChange={(e) => setDeleteSalesPretare(e.target.value)}
-                  >
-                    <option value="NO">NO</option>
-                    <option value="YES">YES</option>
-                  </select>
-                </div>
-                <div className="mt-auto pt-2">
-                  <button type="submit" className="btn btn-sm btn-primary w-100 fw-semibold py-1.5" disabled={isPurgingPreTare}>
-                    {isPurgingPreTare ? 'Purging, please wait...' : '💾 Save PreTare Settings'}
                   </button>
                 </div>
               </form>
@@ -4305,6 +4515,23 @@ export default function Settings() {
                       onChange={(e) => setHardwarePrinterConfig({ ...hardwarePrinterConfig, gatePassPrinterName: e.target.value })}
                     >
                       <option value="">-- Same as Ticket Printer --</option>
+                      {printersList.map((p, idx) => (
+                        <option key={idx} value={p.name}>
+                          {p.name} {p.isDefault ? '(Default Printer)' : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="col-12 col-md-4">
+                    <label className="form-label fw-semibold text-secondary mb-1" style={{ fontSize: '0.78rem' }}>🧾 Loading Slip Printer (Thermal 80mm)</label>
+                    <select
+                      className="form-select form-select-sm border-secondary-subtle fw-semibold"
+                      value={hardwarePrinterConfig.loadingSlipPrinterName || ''}
+                      onChange={(e) => setHardwarePrinterConfig({ ...hardwarePrinterConfig, loadingSlipPrinterName: e.target.value })}
+                    >
+                      <option value="">-- Auto-detect thermal printer (RP3200) --</option>
+                      <option value="__PDF__">📄 Save as PDF (test, no printer needed)</option>
                       {printersList.map((p, idx) => (
                         <option key={idx} value={p.name}>
                           {p.name} {p.isDefault ? '(Default Printer)' : ''}

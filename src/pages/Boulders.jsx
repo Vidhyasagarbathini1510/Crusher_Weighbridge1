@@ -1159,6 +1159,24 @@ export default function Boulders() {
           font-weight: 700 !important;
           padding: 0.25rem 1.1rem !important;
         }
+
+        /* Roomier, easier-to-read form on tall screens (1920x1080 and up).
+           Shorter windows keep the compact sizes above, so nothing is clipped. */
+        @media (min-height: 900px) {
+          .saas-card-compact .saas-header { padding-bottom: 0.4rem !important; margin-bottom: 0.55rem !important; }
+          .saas-card-compact .saas-title { font-size: 0.95rem !important; letter-spacing: 0.04em; }
+          .saas-card-compact .saas-section { padding: 0.6rem 0.85rem !important; }
+          .saas-card-compact .saas-section-title { font-size: 0.72rem !important; letter-spacing: 0.06em; margin-bottom: 0.35rem !important; }
+          .saas-card-compact .saas-label { font-size: 0.68rem !important; margin-bottom: 0.14rem !important; }
+          .saas-card-compact .saas-input.saas-input,
+          .saas-card-compact .ss-input { height: 34px !important; font-size: 0.82rem !important; padding: 0.2rem 0.55rem !important; }
+          .saas-card-compact select.saas-input.saas-input,
+          .saas-card-compact .form-select.saas-input.saas-input { height: 34px !important; font-size: 0.82rem !important; }
+          .saas-card-compact .weight-display-input.weight-display-input { height: 40px !important; font-size: 1.1rem !important; font-weight: 800 !important; }
+          .saas-card-compact .saas-btn-save,
+          .saas-card-compact .saas-btn-print { height: 38px !important; font-size: 0.9rem !important; padding: 0.3rem 1.5rem !important; }
+          .saas-card-compact .saas-btn-save { box-shadow: 0 4px 10px rgba(138, 100, 19, 0.28); }
+        }
       `}</style>
 
       {msg && (
@@ -1170,7 +1188,7 @@ export default function Boulders() {
 
       <div className="row g-2">
         {/* Left Column: Input Form */}
-        <div className={layoutDesign === 'compact' ? 'col-12 col-lg-8 boulders-compact-no-scroll' : 'col-12 col-lg-8'}>
+        <div className={layoutDesign === 'compact' ? 'col-12 col-lg-6 boulders-compact-no-scroll' : 'col-12 col-lg-6'}>
           <div className={layoutDesign === 'compact' ? 'saas-card saas-card-compact' : 'saas-card'}>
             <div className="saas-header d-flex justify-content-between align-items-center">
               <div className="d-flex align-items-center gap-2">
@@ -1377,7 +1395,7 @@ export default function Boulders() {
         </div>
 
         {/* Right Column: Live Camera Views */}
-        <div className="col-12 col-lg-4">
+        <div className="col-12 col-lg-6">
           <div className="saas-card overflow-auto" style={{ maxHeight: layoutDesign === 'compact' ? 'calc(100vh - 160px)' : 'calc(100vh - 130px)' }}>
             <div className="saas-header">
               <span className="saas-title">Live Camera Views</span>
@@ -1388,8 +1406,8 @@ export default function Boulders() {
 
             <div className="row g-2">
               {cameras.map((c, index) => (
-                <div key={c.id} className="col-12" style={{ cursor: 'pointer' }} onClick={() => setPreviewCamera(c)} title={`Click to view live preview of ${c.name}`}>
-                  <div className="camera-tile position-relative overflow-hidden" style={{ borderRadius: '4px', border: '1px solid var(--line)' }}>
+                <div key={c.id} className={cameras.length === 1 ? 'col-12' : 'col-6'} style={{ cursor: 'pointer' }} onClick={() => setPreviewCamera(c)} title={`Click to view live preview of ${c.name}`}>
+                  <div className="camera-tile position-relative overflow-hidden" style={{ borderRadius: '4px', border: '1px solid var(--line)', aspectRatio: '4 / 3', maxHeight: 'calc(100vh - 300px)' }}>
                     <CameraPlayer camera={c} />
                     <span className="position-absolute bottom-0 start-0 m-2 px-2 py-0.5 bg-dark bg-opacity-75 text-white fw-semibold d-flex align-items-center gap-1" style={{ fontSize: '0.68rem', borderRadius: '3px' }}>
                       <span>🔍</span> CAM {index + 1}: {c.name.toUpperCase()}

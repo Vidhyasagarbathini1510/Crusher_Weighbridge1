@@ -1,18 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client.js';
 import CameraPlayer from '../components/CameraPlayer.jsx';
 import Loader from '../components/Loader.jsx';
-import StatusBadge from '../components/StatusBadge.jsx';
+import { getRecordBillType } from '../utils/reportGstUtil.js';
 import './dashboard.css';
 
 export default function Dashboard() {
-  const navigate = useNavigate();
   const [cameras, setCameras] = useState(null);
   const [transactions, setTransactions] = useState([]);
   const [now, setNow] = useState(new Date());
-  const [scaleStatus, setScaleStatus] = useState('online');
-  const [dbStatus, setDbStatus] = useState('online');
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
@@ -82,11 +78,9 @@ export default function Dashboard() {
       processed.sort((a, b) => parseDt(b.date_time || b.created_at || b.id) - parseDt(a.date_time || a.created_at || a.id));
 
       setTransactions(processed);
-      setDbStatus('online');
     }).catch(err => {
       console.error('[Dashboard] Error fetching transactions:', err);
       setTransactions([]);
-      setDbStatus('offline');
     });
   };
 
@@ -108,20 +102,6 @@ export default function Dashboard() {
       clearInterval(interval);
       window.removeEventListener('page-refresh', onRefresh);
       if (unsubscribeSync) unsubscribeSync();
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!window.electronAPI) return;
-    const unsubscribe = window.electronAPI.onNetronData((data) => {
-      if (data && typeof data.value === 'string' && data.value.includes('Offline')) {
-        setScaleStatus('offline');
-      } else {
-        setScaleStatus('online');
-      }
-    });
-    return () => {
-      if (unsubscribe) unsubscribe();
     };
   }, []);
 
@@ -183,47 +163,36 @@ export default function Dashboard() {
 
   const todayTransactions = transactions.filter(t => isToday(t.date_time || t.created_at));
 
-  // Analytics calculations (today's only for cards)
+  // Summary cards — today's records only
+  const todayBoulders = todayTransactions.filter(t => t._sourceTable === 'boulders');
+  const todaySales = todayTransactions.filter(t => t._sourceTable === 'sales_units' || t._sourceTable === 'transactions');
+  const todayGst = [...todaySales, ...todayBoulders].filter(t => getRecordBillType(t) === 'GST');
   const totalWeightNet = todayTransactions.reduce((acc, t) => acc + (parseFloat(t.net) || 0), 0);
-  const avgNet = todayTransactions.length ? Math.round(totalWeightNet / todayTransactions.length) : 0;
-  const recentTxs = transactions.slice(0, 8);
-  const totalGross = todayTransactions.reduce((a, t) => a + (parseFloat(t.gross) || 0), 0);
-  const totalTare = todayTransactions.reduce((a, t) => a + (parseFloat(t.tare) || 0), 0);
 
-  // Group today's transactions by material
-  const materialStats = todayTransactions.reduce((acc, t) => {
-    const mat = (t.product || t.material || 'BOULDERS').toUpperCase();
-    acc[mat] = (acc[mat] || 0) + (parseFloat(t.net) || 0);
-    return acc;
-  }, {});
-
-  // Responsive camera column sizing (presentation only)
-  const camCols =
-    cameras.length <= 1 ? 'col-12'
-    : cameras.length <= 4 ? 'col-12 col-md-6'
-    : 'col-12 col-md-6 col-xl-4';
+  // Cameras sit side by side, two per row, all the same size
+  const camCols = cameras.length <= 1 ? 'col-12' : 'col-6';
 
   const kpis = [
     {
-      key: 'tx', label: 'Total Transactions', tone: 'primary',
-      value: todayTransactions.length.toLocaleString(), sub: 'Recorded today',
+      key: 'gst', label: 'Transactions', tone: 'primary',
+      value: todayGst.length.toLocaleString(), sub: 'bills today',
       icon: (<><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" /></>),
     },
     {
-      key: 'net', label: 'Net Dispatched', tone: 'success',
+      key: 'net', label: 'Net Dispatch', tone: 'success',
       value: (totalWeightNet || 0).toLocaleString(), unit: 'KG',
       sub: `${(totalWeightNet / 1000).toFixed(2)} Tonnes`,
       icon: (<path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />),
     },
     {
-      key: 'avg', label: 'Average / Ticket', tone: 'info',
-      value: (avgNet || 0).toLocaleString(), unit: 'KG', sub: 'Per weighment',
-      icon: (<><line x1="18" y1="20" x2="18" y2="10" /><line x1="12" y1="20" x2="12" y2="4" /><line x1="6" y1="20" x2="6" y2="14" /></>),
+      key: 'sales', label: 'Sales Transactions', tone: 'info',
+      value: todaySales.length.toLocaleString(), sub: 'Sales weighments today',
+      icon: (<><circle cx="9" cy="21" r="1" /><circle cx="20" cy="21" r="1" /><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" /></>),
     },
     {
-      key: 'cam', label: 'Cameras Online', tone: 'warning',
-      value: cameras.length.toLocaleString(), sub: 'Live streams',
-      icon: (<><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" /><circle cx="12" cy="13" r="4" /></>),
+      key: 'boulders', label: 'Boulder Transactions', tone: 'warning',
+      value: todayBoulders.length.toLocaleString(), sub: 'Boulder weighments today',
+      icon: (<><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" /><polyline points="3.27 6.96 12 12.01 20.73 6.96" /><line x1="12" y1="22.08" x2="12" y2="12" /></>),
     },
   ];
 
@@ -231,8 +200,9 @@ export default function Dashboard() {
     <div className="wb wb-dash">
       <style>{styles}</style>
 
-      {/* ── KPI row ─────────────────────────────────────────────────── */}
-      <div className="wb-kpi-row">
+      {/* ── 1:2 split: summary cards (1/3) + live cameras (2/3) ─────── */}
+      <div className="wb-split">
+      <div className="wb-kpi-col">
         {kpis.map((k) => (
           <div className={`wb-kpi tone-${k.tone}`} key={k.key}>
             <div className="wb-kpi-ic">
@@ -247,10 +217,10 @@ export default function Dashboard() {
         ))}
       </div>
 
-      {/* ── Main grid: cameras + right rail ─────────────────────────── */}
-      <div className="row g-3">
-        {/* Live CCTV */}
-        <div className="col-12 col-lg-8">
+      {/* Live CCTV */}
+      <div className="wb-cam-col">
+        <div className="row g-3 h-100">
+        <div className="col-12">
           <div className="wb-card h-100">
             <div className="wb-card-head">
               <h6 className="wb-card-title">
@@ -302,114 +272,8 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* Right rail: tonnage + device health */}
-        <div className="col-12 col-lg-4 d-flex flex-column gap-3">
-          <div className="wb-card">
-            <div className="wb-card-head">
-              <h6 className="wb-card-title">Tonnage Summary</h6>
-              <span className="wb-count-pill soft">Live</span>
-            </div>
-            <div className="wb-ton">
-              <div className="wb-ton-row">
-                <span>Total Gross</span>
-                <b>{totalGross.toLocaleString()} <i>kg</i></b>
-              </div>
-              <div className="wb-ton-row">
-                <span>Total Tare</span>
-                <b className="muted">{totalTare.toLocaleString()} <i>kg</i></b>
-              </div>
-              <div className="wb-ton-row net">
-                <span>Net Dispatched</span>
-                <b>{(totalWeightNet || 0).toLocaleString()} <i>kg</i></b>
-              </div>
-            </div>
-          </div>
-
-          <div className="wb-card flex-grow-1">
-            <div className="wb-card-head">
-              <h6 className="wb-card-title">Device &amp; Network Health</h6>
-            </div>
-            <div className="wb-health-list">
-              <div className="wb-health-row">
-                <span>Scale Indicator (Netron)</span>
-                <StatusBadge state={scaleStatus} />
-              </div>
-              <div className="wb-health-row">
-                <span>CCTV Camera Feed</span>
-                <span className="wb-count-pill success">{cameras.length} Active</span>
-              </div>
-              <div className="wb-health-row">
-                <span>Local SQLite Database</span>
-                <StatusBadge state={dbStatus} />
-              </div>
-            </div>
-          </div>
         </div>
       </div>
-
-      {/* ── Recent transactions + material breakdown ────────────────── */}
-      <div className="row g-3">
-        <div className="col-12 col-lg-8">
-          <div className="wb-card h-100">
-            <div className="wb-card-head">
-              <h6 className="wb-card-title">Recent Transactions</h6>
-              <span className="wb-link" onClick={() => navigate('/reports')}>View all</span>
-            </div>
-            <div className="wb-tbl-wrap">
-              <table className="fluent-table">
-                <thead>
-                  <tr>
-                    <th>Vehicle</th>
-                    <th>Material</th>
-                    <th className="text-end">Net Weight</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentTxs.map((t, idx) => (
-                    <tr key={t.uuid || `${t._sourceTable || 'tx'}-${t.id || idx}`}>
-                      <td>
-                        <div className="fw-bold font-monospace">{t.vehicle_no || t.vehicle}</div>
-                        <div className="wb-tbl-sub">{t.date_time || fmtDate(now)}</div>
-                      </td>
-                      <td><span className="wb-mat-chip">{t.product || t.material || 'BOULDERS'}</span></td>
-                      <td className="text-end fw-bold wb-tbl-net">{(parseFloat(t.net) || 0).toLocaleString()} kg</td>
-                    </tr>
-                  ))}
-                  {recentTxs.length === 0 && (
-                    <tr>
-                      <td colSpan="3" className="wb-tbl-empty">No recent transactions recorded</td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <div className="col-12 col-lg-4">
-          <div className="wb-card h-100">
-            <div className="wb-card-head">
-              <h6 className="wb-card-title">Material Volume</h6>
-            </div>
-            <div className="p-3">
-              {Object.keys(materialStats).length === 0 ? (
-                <div className="wb-tbl-empty">No material data recorded today.</div>
-              ) : (
-                Object.entries(materialStats).map(([mat, wt]) => (
-                  <div className="wb-mat" key={mat}>
-                    <div className="wb-mat-top">
-                      <span>{mat}</span>
-                      <b>{(wt || 0).toLocaleString()} KG</b>
-                    </div>
-                    <div className="wb-mat-track">
-                      <i style={{ width: `${Math.min(100, Math.max(10, totalWeightNet ? (wt / totalWeightNet) * 100 : 50))}%` }} />
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   );
@@ -435,7 +299,9 @@ const styles = `
 .wb-time-chip span { font-size: .66rem; font-weight: 600; color: var(--ink-mute); }
 
 /* KPI row */
-.wb-kpi-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+.wb-split { display: grid; grid-template-columns: 1fr 2fr; gap: 14px; align-items: stretch; }
+.wb-kpi-col { display: grid; grid-template-columns: 1fr; grid-auto-rows: 1fr; gap: 14px; }
+.wb-cam-col { min-width: 0; }
 .wb-kpi {
   display: flex; align-items: center; gap: 14px;
   background: var(--surface); border: 1px solid var(--line);
@@ -463,7 +329,9 @@ const styles = `
 .wb-count-pill.success { color: var(--success-ink); background: var(--success-soft); border-color: #BFE6CD; }
 
 /* Camera tiles */
-.wb-dash .camera-tile { border-radius: 10px; }
+/* Square camera tiles. The cap keeps a tile on screen on shorter displays
+   (it then becomes slightly wider than tall instead of running off the page). */
+.wb-dash .camera-tile { border-radius: 10px; aspect-ratio: 1 / 1; max-height: calc(100vh - 330px); }
 .wb-tile-live { position: absolute; top: 8px; left: 8px; z-index: 4; display: inline-flex; align-items: center; gap: 5px; font-size: .58rem; font-weight: 800; letter-spacing: .08em; padding: 3px 8px; border-radius: 5px; background: rgba(239,68,68,.92); color: #fff; }
 .wb-tile-live i { width: 6px; height: 6px; border-radius: 50%; background: #fff; animation: wb-blink 1s steps(2) infinite; }
 @keyframes wb-blink { 50% { opacity: .25; } }
@@ -509,6 +377,6 @@ const styles = `
 .wb-mat-track i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--primary), #4E86F7); }
 
 /* Responsive */
-@media (max-width: 1200px) { .wb-kpi-row { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 560px)  { .wb-kpi-row { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .wb-split { grid-template-columns: 1fr; } }
+@media (max-width: 1100px) { .wb-dash .camera-tile { max-height: none; } }
 `;

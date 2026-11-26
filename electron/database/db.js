@@ -1094,6 +1094,17 @@ async function init() {
     console.error('[SQLite] Error seeding default users:', e);
   }
 
+  // Clean-up: the Super Admin role and its permission tables were removed. Drop anything
+  // an earlier build left behind so only the Admin and Operator accounts remain.
+  try {
+    dbInstance.run("DELETE FROM users WHERE role = 'super_admin'");
+    dbInstance.run('DROP TABLE IF EXISTS user_permissions');
+    dbInstance.run('DROP TABLE IF EXISTS permission_audit');
+    saveToDisk();
+  } catch (e) {
+    console.error('[SQLite] Error removing old Super Admin data:', e);
+  }
+
   // 3. Seed Default Cameras if empty
   const cameraCheck = dbInstance.prepare('SELECT COUNT(*) as count FROM cameras');
   const cameraCount = cameraCheck.step() ? cameraCheck.getAsObject().count : 0;

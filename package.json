@@ -1,36 +1,30 @@
 {
   "name": "noris-cctv-desktop",
- "version": "1.0.4",
+  "version": "1.0.5",
   "description": "NORIS Weighbridge Desktop Application",
   "main": "electron/main.js",
   "author": "Noris Solutions",
   "license": "MIT",
-
   "scripts": {
     "dev:vite": "vite --host",
     "dev": "concurrently -k \"npm:dev:vite\" \"wait-on tcp:5173 && electron .\"",
     "build": "vite build",
     "start": "electron .",
-
     "dist": "npm run build && electron-builder",
-
     "dist:win": "npm run build && electron-builder --win",
-
     "dist:portable": "npm run build && electron-builder --win portable",
-
     "dist:nsis": "npm run build && electron-builder --win nsis"
   },
-
   "dependencies": {
     "bcryptjs": "^3.0.3",
     "bootstrap": "^5.3.3",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.26.0",
     "serialport": "^13.0.0",
     "sql.js": "^1.14.1"
   },
-
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",
     "concurrently": "^8.2.2",
@@ -39,28 +33,21 @@
     "vite": "^5.4.0",
     "wait-on": "^7.2.0"
   },
-
   "build": {
     "appId": "com.norissolutions.weighbridge",
-
     "productName": "Crusher Weighbridge",
-
     "npmRebuild": false,
-
     "copyright": "Copyright © Noris Solutions",
-
     "directories": {
       "output": "release",
       "buildResources": "assets"
     },
-
     "files": [
       "dist/**/*",
       "electron/**/*",
       "package.json",
       "node_modules/**/*"
     ],
-
     "extraResources": [
       {
         "from": "assets/",
@@ -74,9 +61,7 @@
         "to": "ffmpeg/ffmpeg.exe"
       }
     ],
-
     "asar": true,
-
     "win": {
       "target": [
         {
@@ -88,7 +73,6 @@
       ],
       "icon": "assets/icon.ico"
     },
-
     "nsis": {
       "artifactName": "Crusher-Weighbridge-Setup-${version}.${ext}",
       "oneClick": false,

@@ -34,6 +34,21 @@ export default function Footer() {
     return () => { if (unsub) unsub(); };
   }, [setCard, setVehicle, setGross, setTare]);
 
+  // The serial RFID reader reports the mapped weighment through a different
+  // channel than the unmanned box, so the footer has to listen to it as well —
+  // otherwise only the card number reached the footer and Vehicle stayed blank.
+  React.useEffect(() => {
+    if (!window.electronAPI || !window.electronAPI.onRfidAutoMapped) return;
+    const unsub = window.electronAPI.onRfidAutoMapped((data) => {
+      if (!data) return;
+      if (data.cardNo) setCard(String(data.cardNo).trim());
+      if (data.vehicleNo) setVehicle(String(data.vehicleNo).trim());
+      if (data.grossWeight !== undefined && !isNaN(data.grossWeight)) setGross(String(data.grossWeight));
+      if (data.tareWeight !== undefined && !isNaN(data.tareWeight)) setTare(String(data.tareWeight));
+    });
+    return () => { if (unsub) unsub(); };
+  }, [setCard, setVehicle, setGross, setTare]);
+
   if (showFooter === false) {
     return null;
   }

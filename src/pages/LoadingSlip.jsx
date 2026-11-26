@@ -5,6 +5,7 @@ import { getNextDcNumber, incrementDcNumber } from '../utils/dcHelper.js';
 import { captureCameraSnapshot } from '../utils/cameraSnapshot.js';
 import SearchableSelect from '../components/SearchableSelect.jsx';
 import { useScale } from '../context/ScaleContext.jsx';
+import { printLoadingSlip } from '../utils/loadingSlipPrint.js';
 
 export default function LoadingSlip() {
   const location = useLocation();
@@ -28,6 +29,7 @@ export default function LoadingSlip() {
   const [phone, setPhone] = useState('');
   const [liveScaleWeight, setLiveScaleWeight] = useState('');
   const [msg, setMsg] = useState('');
+  const [lastSlip, setLastSlip] = useState(null);
 
   const scale = useScale();
 
@@ -285,6 +287,7 @@ export default function LoadingSlip() {
       const officialDc = (savedRecord && (savedRecord.dc_num || savedRecord.dcNum)) || 'DC-1';
       const newSlip = { ...draftSlip, dc_num: officialDc, dcNum: officialDc };
       setSlips([newSlip, ...slips]);
+      setLastSlip(newSlip);
       setMsg(`✓ Loading Slip ${officialDc} Saved Successfully!`);
       window.dispatchEvent(new CustomEvent('loading-slip-saved', { detail: newSlip }));
       setTimeout(() => setMsg(''), 4000);
@@ -445,7 +448,7 @@ export default function LoadingSlip() {
                   style={{ textTransform: 'uppercase' }}
                   placeholder="Vehicle No"
                   value={vehicle}
-                  onChange={(e) => setVehicle(e.target.value.toUpperCase())}
+                  onChange={(e) => { setLastSlip(null); setVehicle(e.target.value.toUpperCase()); }}
                   required
                 />
               </div>
@@ -539,8 +542,19 @@ export default function LoadingSlip() {
               </div>
 
               <div className="col-12 d-flex gap-2 mt-2 justify-content-end">
-                <button type="button" className="btn btn-outline-secondary saas-btn flex-fill">Re Print</button>
-                <button type="submit" className="btn btn-primary saas-btn flex-fill px-3">Save</button>
+                {lastSlip ? (
+                  <>
+                    <span className="text-secondary align-self-center" style={{ fontSize: '0.8rem' }}>
+                      Saved as <b>{lastSlip.dc_num}</b>
+                    </span>
+                    <button type="button" className="btn btn-danger saas-btn flex-fill px-3"
+                      onClick={() => printLoadingSlip(lastSlip).catch(err => { setMsg('Printing failed: ' + (err.message || err)); setTimeout(() => setMsg(''), 5000); })}>
+                      Print Slip
+                    </button>
+                  </>
+                ) : (
+                  <button type="submit" className="btn btn-primary saas-btn flex-fill px-3">Save</button>
+                )}
               </div>
             </form>
           </div>

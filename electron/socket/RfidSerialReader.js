@@ -27,10 +27,10 @@ function calcCrc16(bytes, length) {
  * Takes the last 4 bytes (last 8 hex chars) of the EPC and converts to a decimal string.
  */
 function toShortNumber(epcHex) {
-  if (!epcHex || epcHex.length < 8) return epcHex || '';
+  if (!epcHex || epcHex.length < 8) return '';
   const last8Hex = epcHex.slice(-8);
   const num = parseInt(last8Hex, 16);
-  return isNaN(num) ? epcHex : num.toString();
+  return isNaN(num) ? '' : num.toString();
 }
 
 class RfidSerialReader extends EventEmitter {
@@ -55,6 +55,12 @@ class RfidSerialReader extends EventEmitter {
     if (this.isReading) return;
     this.isReading = true;
     console.log(`[RfidReader] Starting RFID serial reader on ${this.comPort} (${this.baudRate} baud)...`);
+    // Which COM ports Windows actually has, and what is plugged into each. USB
+    // COM numbers move around, so this shows where the reader really is.
+    SerialPort.list().then((ports) => {
+      const list = ports.map(p => `${p.path}${p.friendlyName ? ' [' + p.friendlyName + ']' : (p.manufacturer ? ' [' + p.manufacturer + ']' : '')}`).join(', ');
+      console.log(`[RfidReader] COM ports found on this PC: ${list || 'none'}`);
+    }).catch(() => {});
     this._connect();
   }
 
@@ -168,72 +174,73 @@ class RfidSerialReader extends EventEmitter {
     this.port.on('data', (chunk) => {
       if (!chunk || chunk.length === 0) return;
 
-      // 1. Process as ASCII / Line-based Serial Text Reader (e.g. "0005128492\r\n")
-      const str = chunk.toString('utf8');
-      this.asciiLineBuf += str;
-
-      if (this.asciiLineBuf.includes('\r') || this.asciiLineBuf.includes('\n') || this.asciiLineBuf.includes('\x03')) {
-        const lines = this.asciiLineBuf.split(/[\r\n\x03]+/);
-        this.asciiLineBuf = lines.pop() || '';
-
-        for (let rawLine of lines) {
-          let cleaned = rawLine.replace(/[\x00-\x1F\x7F]/g, '').trim();
-          if (/^\d{1,10}$/.test(cleaned)) {
-            cleaned = cleaned.padStart(10, '0');
-          }
-          if (cleaned.length >= 3 && cleaned.length <= 64 && /^[A-Za-z0-9\-\_]+$/.test(cleaned)) {
-            console.log(`[RfidReader] Scanned ASCII RFID Tag: ${cleaned}`);
-            this.emit('card', {
-              epc: cleaned,
-              cardNo: cleaned,
-              rawHex: Buffer.from(cleaned).toString('hex').toUpperCase()
-            });
-          }
-        }
+      // Raw bytes, at most one line every 2 s: shows whether the reader sends
+      // anything at all, and in what form, when no card is being recognised.
+      const nowMs = Date.now();
+      if (!this._lastRawLog || nowMs - this._lastRawLog > 2000) {
+        this._lastRawLog = nowMs;
+        console.log(`[RfidReader] RX ${chunk.length} bytes on ${this.comPort}: ${chunk.subarray(0, 32).toString('hex').toUpperCase()}`);
       }
 
-      // 2. Process as Binary Protocol Frame (UHF Reader)
+      // 1. Binary UHF reader frames:  [len][addr][0xEE][status][EPC ...][CRC lo][CRC hi]
+      //    A frame counts only when it is a 0xEE tag frame AND its CRC-16 matches.
+      //    Anything else is dropped one byte at a time until a real frame lines up.
       this.rxBuf = Buffer.concat([this.rxBuf, chunk]);
+      let gotFrame = false;
 
       while (this.rxBuf.length >= 5) {
         const len = this.rxBuf[0];
-
-        // Valid binary frame length guard (5 to 64 bytes)
-        if (len >= 5 && len <= 64 && this.rxBuf.length >= len + 1) {
-          const f = this.rxBuf.subarray(0, len + 1);
-          const rxCrc = f[len - 1] | (f[len] << 8);
-          const calculatedCrc = calcCrc16(f, len - 1);
-
-          if (calculatedCrc === rxCrc || f[2] === 0xEE || f[0] === 0xA0 || f[0] === 0xAA || f[0] === 0x02) {
-            let epcBytes;
-            if (f[2] === 0xEE && len >= 5) {
-              epcBytes = f.subarray(4, len - 1);
-            } else {
-              epcBytes = f.subarray(2, len - 1);
-            }
-            const epc = Buffer.from(epcBytes).toString('hex').toUpperCase();
-            const cardNo = toShortNumber(epc);
-
-            if (epc.length > 0) {
-              console.log(`[RfidReader] Scanned Binary RFID Tag EPC: ${epc} | Card No: ${cardNo}`);
-              this.emit('card', {
-                epc,
-                cardNo: cardNo || epc,
-                rawHex: Buffer.from(f).toString('hex').toUpperCase()
-              });
-            }
-
-            this.rxBuf = this.rxBuf.subarray(len + 1);
-            continue;
-          }
-        }
-
-        // Shift 1 byte to resync if not a valid frame header
         if (len < 5 || len > 64) {
           this.rxBuf = this.rxBuf.subarray(1);
+          continue;
+        }
+        if (this.rxBuf.length < len + 1) break; // wait for the rest of the frame
+
+        const f = this.rxBuf.subarray(0, len + 1);
+        const rxCrc = f[len - 1] | (f[len] << 8);
+        if (f[2] === 0xEE && calcCrc16(f, len - 1) === rxCrc) {
+          const epc = Buffer.from(f.subarray(4, len - 1)).toString('hex').toUpperCase();
+          const cardNo = toShortNumber(epc);
+          this.rxBuf = this.rxBuf.subarray(len + 1);
+          gotFrame = true;
+          if (cardNo) {
+            console.log(`[RfidReader] Scanned Binary RFID Tag EPC: ${epc} | Card No: ${cardNo}`);
+            this.emit('card', {
+              epc,
+              cardNo,
+              rawHex: Buffer.from(f).toString('hex').toUpperCase()
+            });
+          }
         } else {
-          // Wait for more bytes if valid len but not enough bytes accumulated yet
-          break;
+          this.rxBuf = this.rxBuf.subarray(1);
+        }
+      }
+
+      // 2. Plain-text scanners (e.g. "0005128492\r\n"). Skipped while binary frames are arriving,
+      //    so the bytes of a frame are never also read as text.
+      if (gotFrame) {
+        this.asciiLineBuf = '';
+      } else {
+        this.asciiLineBuf += chunk.toString('utf8');
+
+        if (this.asciiLineBuf.includes('\r') || this.asciiLineBuf.includes('\n') || this.asciiLineBuf.includes('\x03')) {
+          const lines = this.asciiLineBuf.split(/[\r\n\x03]+/);
+          this.asciiLineBuf = lines.pop() || '';
+
+          for (let rawLine of lines) {
+            let cleaned = rawLine.replace(/[\x00-\x1F\x7F]/g, '').trim();
+            if (/^\d{1,10}$/.test(cleaned)) {
+              cleaned = cleaned.padStart(10, '0');
+            }
+            if (cleaned.length >= 3 && cleaned.length <= 64 && /^[A-Za-z0-9\-\_]+$/.test(cleaned)) {
+              console.log(`[RfidReader] Scanned ASCII RFID Tag: ${cleaned}`);
+              this.emit('card', {
+                epc: cleaned,
+                cardNo: cleaned,
+                rawHex: Buffer.from(cleaned).toString('hex').toUpperCase()
+              });
+            }
+          }
         }
       }
 
@@ -257,6 +264,29 @@ class RfidSerialReader extends EventEmitter {
       this.emit('status', { connected: false, error: err.message });
       this._scheduleReconnect();
     });
+  }
+
+  /**
+   * Writes a relay command (B / C) to the same port the reader is on. Only
+   * meaningful when ONE device on this port both reads cards and switches the
+   * relay (e.g. an Arduino sitting between the reader and the PC).
+   * @returns {boolean} false when the port is not open
+   */
+  sendSignal(cmd) {
+    if (!this.port || !this.port.isOpen) {
+      console.warn(`[RfidReader] Cannot send signal "${cmd}": port ${this.comPort} is not open.`);
+      return false;
+    }
+    try {
+      this.port.write(cmd, (err) => {
+        if (err) console.error(`[RfidReader] Error sending signal "${cmd}":`, err.message);
+        else console.log(`[RfidReader] Sent signal "${cmd}" to ${this.comPort}`);
+      });
+      return true;
+    } catch (e) {
+      console.error(`[RfidReader] Exception sending signal "${cmd}":`, e.message);
+      return false;
+    }
   }
 
   _scheduleReconnect() {

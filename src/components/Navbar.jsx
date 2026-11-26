@@ -8,9 +8,8 @@ import { getClockSettings, loadClockSettings, formatClockDate, formatClockTime, 
 
 export default function Navbar() {
   const location = useLocation();
-  const { user, logout, role } = useAuth();
+  const { user, role } = useAuth();
   const currentUser = user || { username: 'Admin', full_name: 'Administrator', role: 'admin' };
-  const handleLogout = logout || (() => {});
 
   const { isConnected } = useScale() || {};
   const [time, setTime] = useState(new Date());
@@ -194,17 +193,6 @@ export default function Navbar() {
           </div>
         </div>
 
-        {/* Notification Bell */}
-        <div className="position-relative bg-white p-2 rounded-3 border border-secondary-subtle cursor-pointer d-flex align-items-center justify-content-center" style={{ width: '38px', height: '38px' }}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-          </svg>
-          <span className="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger" style={{ fontSize: '0.6rem' }}>
-            5
-          </span>
-        </div>
-
         {/* Check for Updates Icon */}
         <div
           className="position-relative bg-white p-2 rounded-3 border border-secondary-subtle cursor-pointer d-flex align-items-center justify-content-center"
@@ -256,13 +244,6 @@ export default function Navbar() {
           </span>
         </div>
 
-        {/* Logout button */}
-        <button className="btn btn-sm btn-outline-danger px-3 py-1.5 rounded-3 d-flex align-items-center gap-1 font-semibold" onClick={handleLogout}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>
-          </svg>
-          Logout
-        </button>
       </div>
     </div>
   );

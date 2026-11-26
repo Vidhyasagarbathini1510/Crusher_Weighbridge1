@@ -104,6 +104,9 @@ export default function SalesWeighmentUnits() {
   // the truck over to Boulders or Yard.
   useEffect(() => () => setVehicle(''), []);
   const [party, setParty] = useState('');
+  // Customer name box, shown only when the party is LOCAL SALE
+  const [localCustomerName, setLocalCustomerName] = useState('');
+  const isLocalSaleParty = (party || '').trim().toUpperCase() === 'LOCAL SALE';
   const [material, setMaterial] = useState('');
   const userManuallyChangedMaterialRef = useRef(false);
   const userManuallyEditedSplitRef = useRef(false);
@@ -111,6 +114,8 @@ export default function SalesWeighmentUnits() {
   // Gross / Tare / Nett stay empty until a vehicle is selected; the live scale
   // reading is only pushed into them once there is a vehicle.
   const vehicleSelectedRef = useRef(false);
+  // DC number read from a scanned Loading Slip QR: tells the prefill below which pending slip to use when a vehicle has more than one.
+  const scannedDcRef = useRef('');
   // True once a live weight has been captured for the selected vehicle; from then
   // on Gross / Tare are frozen and no longer follow the scale.
   const weightCapturedRef = useRef(false);
@@ -498,6 +503,8 @@ export default function SalesWeighmentUnits() {
     if (matchedDestinations.length > 0) {
       destNames = [...new Set(matchedDestinations.map(d => d.destination))].filter(Boolean);
     } else if (isLocalSale) {
+      // Only Cash / Local Sale parties see every destination. A party with no
+      // destination of its own gets just OUT.
       destNames = [...new Set(allDestinations.map(d => d.destination))].filter(Boolean);
     }
 
@@ -776,11 +783,16 @@ export default function SalesWeighmentUnits() {
     if (api.getLoadingSlips) {
       api.getLoadingSlips().then(slips => {
         if (!Array.isArray(slips)) return;
-        const hit = slips.find(s => {
+        const isOpenSlipForVehicle = (s) => {
           const sVeh = String(s.vehicle_no || s.vehicle || '').trim().toUpperCase();
           const sStatus = String(s.status || '').trim().toLowerCase();
           return sVeh === cleanVeh && sStatus !== 'completed' && sStatus !== 'fulfilled';
-        });
+        };
+        // A scanned QR names the exact slip; otherwise take the first open one.
+        const scannedDc = scannedDcRef.current;
+        scannedDcRef.current = '';
+        const hit = (scannedDc && slips.find(s => isOpenSlipForVehicle(s) && String(s.dc_num || s.dcNum || '').trim().toUpperCase() === scannedDc))
+          || slips.find(isOpenSlipForVehicle);
 
         if (hit) {
           setActiveLoadingSlip(hit);
@@ -868,6 +880,68 @@ export default function SalesWeighmentUnits() {
       });
     }
   }, [vehicle]);
+
+  // Loading Slip QR scanner (USB scanner that types like a keyboard).
+  // The QR text is "LS|<DC>|<vehicle>|<party>|<material>" followed by Enter.
+  // Scanning fills the vehicle; the pending Loading Slip lookup above then fills
+  // party, material, destination, source, phone, payment and the first weight.
+  useEffect(() => {
+    let buf = '';
+    let lastKey = 0;
+    let target = null;
+    let targetValue = '';
+    let recognised = false;
+
+    const restoreTarget = () => {
+      // The first characters ("LS|") reach the focused box before the scan is
+      // recognised, so put that box back the way it was.
+      if (target && 'value' in target && target.value !== targetValue) {
+        const proto = target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+        const setter = Object.getOwnPropertyDescriptor(proto, 'value');
+        if (setter && setter.set) {
+          setter.set.call(target, targetValue);
+          target.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
+    };
+
+    const onKeyDown = (e) => {
+      if (e.key.length > 1 && e.key !== 'Enter') return;
+      const now = Date.now();
+      if (now - lastKey > 100) {
+        buf = '';
+        recognised = false;
+        target = document.activeElement;
+        targetValue = target && 'value' in target ? target.value : '';
+      }
+      lastKey = now;
+
+      if (e.key === 'Enter') {
+        const text = buf.trim();
+        const wasScan = recognised && text.startsWith('LS|');
+        buf = '';
+        recognised = false;
+        if (!wasScan) return;
+        e.preventDefault();
+        e.stopPropagation();
+        restoreTarget();
+        if (isSavedRef.current) return; // a saved form stays as saved until New Entry
+        const [, dc, veh] = text.split('|');
+        const cleanVeh = String(veh || '').trim().toUpperCase();
+        if (!cleanVeh) return;
+        scannedDcRef.current = String(dc || '').trim().toUpperCase();
+        setVehicle(cleanVeh);
+        return;
+      }
+
+      buf += e.key;
+      if (!recognised && buf === 'LS|') recognised = true;
+      if (recognised) { e.preventDefault(); e.stopPropagation(); }
+    };
+
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, []);
 
   // Listen to scale
   useEffect(() => {
@@ -1259,6 +1333,7 @@ export default function SalesWeighmentUnits() {
     setNettVal('0');
     setYourDc('');
     setParty('');
+    setLocalCustomerName('');
     setMaterial('');
     userManuallyChangedMaterialRef.current = false;
     lastVehicleRef.current = '';
@@ -1399,6 +1474,7 @@ export default function SalesWeighmentUnits() {
       vehicle_no: cleanVehicle,
       vehicle: cleanVehicle,
       party: party ? party.toUpperCase() : '',
+      customer_name: isLocalSaleParty ? localCustomerName.trim() : '',
       material: material ? material.toUpperCase() : '',
       unit_type: unitType,
       unitType,
@@ -1492,7 +1568,7 @@ export default function SalesWeighmentUnits() {
         dcNum: confirmedDc,
         yourDc: effectiveYourDc,
         vehicle: cleanVehicle,
-        party: party ? party.toUpperCase() : '',
+        party: (isLocalSaleParty && localCustomerName.trim()) ? `LOCAL SALE - ${localCustomerName.trim()}` : (party ? party.toUpperCase() : ''),
         material: material ? material.toUpperCase() : '',
         unitType,
         unitsVal,
@@ -1776,6 +1852,23 @@ export default function SalesWeighmentUnits() {
                   )}
                 </div>
 
+                {isLocalSaleParty && (
+                  <div className="col-12 animate-fade-in">
+                    <label className="saas-label mb-0.5">
+                      Customer Name
+                    </label>
+                    <input
+                      type="text"
+                      className="form-control saas-input"
+                      style={{ textTransform: 'uppercase' }}
+                      placeholder="Customer Name..."
+                      value={localCustomerName}
+                      onChange={(e) => setLocalCustomerName(e.target.value.toUpperCase())}
+                      disabled={isLocked}
+                    />
+                  </div>
+                )}
+
                 {/* Row 3: Material & Mode / Units */}
                 <div className="col-6">
                   <label className="saas-label">Material</label>
@@ -2016,6 +2109,23 @@ export default function SalesWeighmentUnits() {
                     </div>
                   )}
                 </div>
+
+                {isLocalSaleParty && (
+                  <div className="col-12 animate-fade-in">
+                    <label className="saas-label">
+                      Customer Name
+                    </label>
+                    <input
+                      type="text"
+                      className="form-control saas-input"
+                      style={{ textTransform: 'uppercase' }}
+                      placeholder="Customer Name..."
+                      value={localCustomerName}
+                      onChange={(e) => setLocalCustomerName(e.target.value.toUpperCase())}
+                      disabled={isLocked}
+                    />
+                  </div>
+                )}
 
                 <div className="col-12 my-2">
                   <label className="saas-label">Material</label>

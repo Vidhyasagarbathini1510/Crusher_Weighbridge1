@@ -28,6 +28,10 @@ function nowDdMmYyyy() {
   return `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 const dbAdapter = require('./database/dbAdapter');
+
+// Which of the three connections the user has switched on in Settings > Communication.
+// Nothing saved yet means all three are on, as they always were.
+const connEnabled = (settings, key) => String((settings || {})[key]) !== 'false';
 const networkServer = require('./services/networkServer');
 const updaterService = require('./services/updaterService');
 
@@ -242,6 +246,10 @@ function registerDatabaseHandlers() {
         global.restartRfidReader();
       }
     }
+    if (key === 'signalComPort' || key === 'signalBaudRate') {
+      console.log(`[Main] Relay setting '${key}' changed to '${value}'. Restarting relay port...`);
+      if (global.restartSignalPort) global.restartSignalPort();
+    }
     if (key === 'unmannedComPort' || key === 'unmannedBaudRate' || key === 'unmannedScaleType' || key === 'unmannedScaleIp' || key === 'unmannedProtocol') {
       console.log(`[Main] Unmanned setting '${key}' changed to '${value}'. Restarting Unmanned reader...`);
       if (global.restartUnmannedReader) {
@@ -250,6 +258,13 @@ function registerDatabaseHandlers() {
       if (global.restartRfidReader) {
         global.restartRfidReader();
       }
+    }
+    if (key === 'conn_serial_enabled' || key === 'conn_unmanned_enabled' || key === 'conn_rfid_enabled') {
+      console.log(`[Main] Connection switch '${key}' changed to '${value}'.`);
+      // Serial and Unmanned/RFID can share a COM port, so re-check the ones that depend on it.
+      if (key === 'conn_serial_enabled' && global.restartSerialReader) global.restartSerialReader();
+      if ((key === 'conn_serial_enabled' || key === 'conn_unmanned_enabled') && global.restartUnmannedReader) global.restartUnmannedReader();
+      if (global.restartRfidReader) global.restartRfidReader();
     }
     return result;
   });
@@ -518,10 +533,19 @@ function registerDatabaseHandlers() {
 
 let mainWindow = null;
 let activeUnmannedReader = null;
+let relayOnRfidPort = false;   // "Same port as the RFID reader": signals are written to the RFID reader's port
+let activeSignalPort = null;   // relay box (Arduino) opened on its own, independent of the Unmanned reader
 let signalResetTimer = null;
 let isGreenSignalActive = false;
 let hasSeenLoadedWeight = false;
 let globalLatestLiveWeight = '0';
+// Recent scale readings (value, time, indicator "stable" flag) used by the delayed RFID auto-weigh.
+const scaleReadingHistory = [];
+function recordScaleReading(weight, isStable) {
+  const now = Date.now();
+  scaleReadingHistory.push({ w: weight, t: now, stable: isStable });
+  while (scaleReadingHistory.length && now - scaleReadingHistory[0].t > 15000) scaleReadingHistory.shift();
+}
 
 function handleScaleWeightForSignal(liveWeightKg) {
   if (!isGreenSignalActive) return;
@@ -545,11 +569,28 @@ function sendUnmannedSignal(signalCode, autoResetSeconds = 0) {
   }
 
   const code = String(signalCode || 'C').trim();
-  if (activeUnmannedReader && typeof activeUnmannedReader.sendSignal === 'function') {
-    activeUnmannedReader.sendSignal(code);
-    console.log(`[Main] Sent signal "${code}" to unmanned serial port`);
+  if (activeSignalPort && activeSignalPort.write(code)) {
+    console.log(`[Main] Sent signal "${code}" to the relay port (${activeSignalPort.comPort})`);
+  } else if (relayOnRfidPort && typeof global.sendRfidSignal === 'function' && global.sendRfidSignal(code)) {
+    console.log(`[Main] Sent signal "${code}" through the RFID reader's port`);
+  } else if (activeUnmannedReader && typeof activeUnmannedReader.sendSignal === 'function') {
+    const queued = activeUnmannedReader.sendSignal(code);
+    if (queued === false) {
+      if (typeof global.sendRfidSignal === 'function' && global.sendRfidSignal(code)) {
+        console.log(`[Main] Sent signal "${code}" through the RFID reader's port (the Unmanned port is not open)`);
+      } else {
+        console.warn(`[Main] Signal "${code}" NOT SENT: the Arduino box port (${activeUnmannedReader.comPort}) is not open. Check the Unmanned port in Settings matches the COM port Windows shows for the Arduino.`);
+      }
+    } else {
+      console.log(`[Main] Sent signal "${code}" to unmanned serial port (${activeUnmannedReader.comPort})`);
+    }
+  } else if (typeof global.sendRfidSignal === 'function' && global.sendRfidSignal(code)) {
+    // Nothing else is connected for signals: use the RFID reader's port. This is
+    // the single-port setup (one device on that port reads cards and switches the
+    // relay), so GO / STOP and card scans still work with only the RFID connected.
+    console.log(`[Main] Sent signal "${code}" through the RFID reader's port (no relay or Unmanned port connected)`);
   } else {
-    console.warn(`[Main] Cannot send signal "${code}": unmanned reader is not connected.`);
+    console.warn(`[Main] Cannot send signal "${code}": no relay, Unmanned or RFID port is connected.`);
   }
 
   const isGreen = code === 'B';
@@ -576,7 +617,9 @@ function sendUnmannedSignal(signalCode, autoResetSeconds = 0) {
       console.log(`[Main] Safety timeout reached (${autoResetSeconds}s). Auto-resetting signal to RED ('C').`);
       isGreenSignalActive = false;
       hasSeenLoadedWeight = false;
-      if (activeUnmannedReader && typeof activeUnmannedReader.sendSignal === 'function') {
+      if (activeSignalPort && activeSignalPort.write('C')) {
+        // sent through the relay port
+      } else if (activeUnmannedReader && typeof activeUnmannedReader.sendSignal === 'function') {
         activeUnmannedReader.sendSignal('C');
       }
       if (mainWindow && !mainWindow.isDestroyed()) {
@@ -636,6 +679,14 @@ function createWindow() {
     // Debounce restarts by 250ms to allow database batches to finish saving
     // and prevent concurrent port access conflicts
     restartTimeout = setTimeout(() => {
+      // Serial Port not selected in Settings > Communication: leave the port alone.
+      if (!connEnabled(db.getSettings ? db.getSettings() : {}, 'conn_serial_enabled')) {
+        const old = activeReader;
+        activeReader = null;
+        if (old) old.stop();
+        if (!win.isDestroyed()) win.webContents.send('netron:data', { value: 'Offline (not selected)' });
+        return;
+      }
       const runNewReader = () => {
         const settings = db.getSettings ? db.getSettings() : {};
         const scaleType = settings.scaleType || 'serial'; // 'serial' | 'network'
@@ -673,6 +724,7 @@ function createWindow() {
             const numeric = String(data.value).replace(/[^0-9.-]/g, '');
             if (numeric) {
               globalLatestLiveWeight = numeric;
+              recordScaleReading(parseFloat(numeric) || 0, data.isStable);
               handleScaleWeightForSignal(numeric);
             }
           }
@@ -702,12 +754,30 @@ function createWindow() {
 
   // Shared Card Scan Cooldown tracker (shared across Unmanned and RFID readers)
   const cardLastScannedMap = new Map();
+
+  // ---- Connection status of the Unmanned and RFID ports ----
+  // Each reader reports on its own, so one dropping never touches the others.
+  // When either one connects, the Footer Bar is switched on automatically.
+  function ensureFooterVisible(device) {
+    try {
+      const current = (db.getSettings ? db.getSettings() : {}).footer_visibility;
+      if (current === 'hide' || current === 'false') db.saveSetting('footer_visibility', 'show');
+    } catch (e) {
+      console.warn('[Main] Could not save footer visibility:', e.message);
+    }
+    if (win && !win.isDestroyed()) win.webContents.send('footer-visibility-auto', { visibility: 'show', source: device });
+  }
+  function reportConnection(device, status) {
+    const st = status || {};
+    if (win && !win.isDestroyed()) win.webContents.send('connection-status', { device, connected: !!st.connected, port: st.port || '', error: st.error || '', disabled: !!st.disabled });
+    if (st.connected) ensureFooterVisible(device);
+  }
   global.clearCardCooldownCache = () => {
     cardLastScannedMap.clear();
     console.log('[Main] Card scan cooldown cache cleared.');
   };
 
-  function checkCardCooldown(cardNo) {
+  function checkCardCooldown(cardNo, markScan = true) {
     if (!cardNo) return { allowed: false };
     const settings = db.getSettings ? db.getSettings() : {};
     const enabledSetting = settings.card_scan_cooldown_enabled;
@@ -742,42 +812,215 @@ function createWindow() {
       };
     }
 
-    cardLastScannedMap.set(cardNo, now);
+    if (markScan) cardLastScannedMap.set(cardNo, now);
     return { allowed: true, cooldownMinutes };
+  }
+
+
+  // ---- Delayed RFID Boulders auto-weigh ----
+  // Scan -> wait (default 5 s) -> read the LIVE weight again -> if above the minimum gross and stable
+  // for consecutive readings, save through the normal addBoulderTransaction (which queues the server push
+  // and retries offline). Otherwise nothing is saved.
+  const pendingAutoWeigh = new Map();   // key: card / vehicle -> pending state
+  const recentAutoSaved = new Map();    // card -> time of last auto save (guards against double submission)
+
+  function getAutoWeighConfig() {
+    const st = db.getSettings ? db.getSettings() : {};
+    const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
+    return {
+      delayMs: num(st.boulder_auto_delay_sec, 5) * 1000,
+      minGross: num(st.boulder_auto_min_gross, 40000),
+      stableReadings: 5,
+      toleranceKg: num(st.boulder_auto_tolerance_kg, 20),
+      timeoutMs: num(st.boulder_auto_timeout_sec, 60) * 1000
+    };
+  }
+
+  // Returns {ok, weight, reason}. Uses only readings received AFTER sinceMs.
+  function evaluateStableWeight(cfg, sinceMs) {
+    const latest = scaleReadingHistory[scaleReadingHistory.length - 1];
+    if (!latest || Date.now() - latest.t > 3000) return { ok: false, reason: 'no fresh scale reading' };
+    if (latest.w <= cfg.minGross) return { ok: false, below: true, weight: latest.w, reason: `gross ${latest.w} <= ${cfg.minGross}` };
+    const recent = scaleReadingHistory.filter(r => r.t >= sinceMs).slice(-cfg.stableReadings);
+    if (recent.length < cfg.stableReadings) return { ok: false, weight: latest.w, reason: 'waiting for consecutive readings' };
+    if (recent.some(r => r.w <= cfg.minGross)) return { ok: false, weight: latest.w, reason: 'weight dipped below minimum' };
+    if (recent.some(r => r.stable === false)) return { ok: false, weight: latest.w, reason: 'indicator not stable' };
+    const lo = Math.min(...recent.map(r => r.w));
+    const hi = Math.max(...recent.map(r => r.w));
+    if (hi - lo > cfg.toleranceKg) return { ok: false, weight: latest.w, reason: `weight moving (${lo}-${hi})` };
+    return { ok: true, weight: recent[recent.length - 1].w };
+  }
+
+  function scheduleBoulderAutoSave(cardNo, vehicleNo, rfidCard) {
+    const key = `${cardNo}|${vehicleNo}`;
+    if (pendingAutoWeigh.has(key)) {
+      console.log(`[AutoWeigh] ${vehicleNo} (${cardNo}) already pending verification. Ignoring duplicate scan.`);
+      return;
+    }
+    const cfg = getAutoWeighConfig();
+    const scanTime = Date.now();
+    const state = { timer: null, cancelled: false };
+    pendingAutoWeigh.set(key, state);
+    const finish = () => { if (state.timer) clearTimeout(state.timer); pendingAutoWeigh.delete(key); };
+    const notify = (status, message) => {
+      if (win && !win.isDestroyed()) win.webContents.send('rfid-auto-weigh-status', { cardNo, vehicleNo, status, message });
+    };
+    console.log(`[AutoWeigh] ${vehicleNo} (${cardNo}) scanned. Verifying weight in ${cfg.delayMs / 1000}s (must be > ${cfg.minGross} kg and stable).`);
+    notify('pending', `Verifying ${vehicleNo}...`);
+
+    const check = async () => {
+      if (state.cancelled) return finish();
+      const verdict = evaluateStableWeight(cfg, scanTime + cfg.delayMs);
+      if (verdict.below) {
+        console.log(`[AutoWeigh] ${vehicleNo}: ${verdict.reason}. Not submitting.`);
+        notify('cancelled', `${vehicleNo}: weight ${verdict.weight} kg is not above ${cfg.minGross} kg. Not submitted.`);
+        sendUnmannedSignal('C');
+        return finish();
+      }
+      if (!verdict.ok) {
+        if (Date.now() - scanTime > cfg.delayMs + cfg.timeoutMs) {
+          console.log(`[AutoWeigh] ${vehicleNo}: timed out (${verdict.reason}). Cancelled.`);
+          notify('cancelled', `${vehicleNo}: weight not stable in time. Cancelled.`);
+          sendUnmannedSignal('C');
+          return finish();
+        }
+        state.timer = setTimeout(check, 500);
+        return;
+      }
+
+      // Duplicate guard for the same card + vehicle
+      const last = recentAutoSaved.get(key);
+      if (last && last >= scanTime) return finish();
+
+      try {
+        const tareRecord = await dbAdapter.call('getVehicleTareByNumber', vehicleNo);
+        const tareWeight = tareRecord ? Number(tareRecord.weight || 0) : 0;
+        // A vehicle with no tare saved (tare 0 / not mapped) is never submitted.
+        if (!(tareWeight > 0)) {
+          console.log(`[AutoWeigh] ${vehicleNo}: no tare weight mapped for this vehicle. Not submitting.`);
+          notify('cancelled', `${vehicleNo}: tare weight is not set for this vehicle. Not submitted.`);
+          sendUnmannedSignal('C');
+          return finish();
+        }
+        // The heavier reading is always the gross and the lighter one the tare,
+        // whichever way round the scale and the saved tare happen to be.
+        const grossWeight = Math.max(verdict.weight, tareWeight);
+        const tareLow = Math.min(verdict.weight, tareWeight);
+        const nettWeight = grossWeight - tareLow;
+
+        let contractorQuarry = 'QUARRY';
+        try {
+          const cName = (rfidCard.contractor || '').trim().toUpperCase();
+          if (cName) {
+            const cmList = await dbAdapter.call('getContractorMaterials');
+            const cmMatch = (cmList || []).find(cm => (cm.contractorName || '').trim().toUpperCase() === cName && cm.quarryName);
+            if (cmMatch && cmMatch.quarryName && cmMatch.quarryName.toUpperCase() !== 'CRUSHER') {
+              contractorQuarry = cmMatch.quarryName;
+            } else {
+              const cList = await dbAdapter.call('getContractors');
+              const cMatch = (cList || []).find(c => ((c.contractorName || c.contractor || '')).trim().toUpperCase() === cName && (c.quarryName || c.quarry));
+              if (cMatch && (cMatch.quarryName || cMatch.quarry) && (cMatch.quarryName || cMatch.quarry).toUpperCase() !== 'CRUSHER') {
+                contractorQuarry = cMatch.quarryName || cMatch.quarry;
+              }
+            }
+          }
+        } catch (_) {}
+
+        // Weight may have left while we were looking things up
+        const again = evaluateStableWeight(cfg, Date.now() - 1500);
+        if (state.cancelled || again.below) {
+          notify('cancelled', `${vehicleNo}: vehicle left the weighbridge. Cancelled.`);
+          sendUnmannedSignal('C');
+          return finish();
+        }
+
+        const txData = {
+          date_time: nowDdMmYyyy(),
+          vehicle_no: vehicleNo,
+          contractor: rfidCard.contractor || 'N/A',
+          party: rfidCard.contractor || 'N/A',
+          quarry: contractorQuarry,
+          source: contractorQuarry,
+          destination: 'HOPPER',
+          material: rfidCard.material || 'BOULDERS',
+          gross: grossWeight,
+          tare: tareLow,
+          net: nettWeight,
+          operator: 'RFID Auto-Weigh',
+          card: cardNo
+        };
+        // Tare date/time = when the vehicle's tare was actually recorded (same as the manual Boulders save),
+        // not the moment of this auto-save.
+        const tDate = tareRecord ? String(tareRecord.date || '').trim() : '';
+        let tTime = tareRecord ? String(tareRecord.time || '').trim() : '';
+        if (tDate) {
+          if (/^\d{1,2}:\d{2}$/.test(tTime)) tTime = `${tTime.padStart(5, '0')}:00`;
+          txData.tare_date = tDate;
+          txData.tare_time = tTime;
+        }
+        const savedTx = await dbAdapter.call('addBoulderTransaction', txData, null);
+        recentAutoSaved.set(key, Date.now());
+        checkCardCooldown(cardNo, true); // stamp the cooldown only after a real save
+        console.log(`[AutoWeigh] Saved Boulder transaction ${savedTx.dc_num} (UUID: ${savedTx.uuid}) for ${vehicleNo}: gross ${grossWeight} kg. Queued for server upload.`);
+        // GREEN on the relay box. Goes back to RED when the scale returns to zero,
+        // or after 20 s as a safety timeout (same as the Unmanned reader).
+        sendUnmannedSignal('B', 20);
+        if (win && !win.isDestroyed()) {
+          win.webContents.send('rfid-auto-weigh-success', {
+            tx: savedTx,
+            message: `Auto-weighed vehicle ${vehicleNo} (${nettWeight} kg Net). Saved DC ${savedTx.dc_num} and syncing to server!`
+          });
+        }
+      } catch (e) {
+        console.error('[AutoWeigh] Error in RFID auto-weighing:', e.message);
+        sendUnmannedSignal('C');
+      }
+      finish();
+    };
+
+    state.timer = setTimeout(check, cfg.delayMs);
   }
 
   // ---- RFID Serial Reader Setup ----
   let activeRfidReader = null;
-  const startRfidReader = () => {
+  const runRfidReader = async () => {
     try {
       const settings = db.getSettings ? db.getSettings() : {};
+      if (!connEnabled(settings, 'conn_rfid_enabled')) {
+        if (activeRfidReader) { activeRfidReader.stop(); activeRfidReader = null; }
+        reportConnection('rfid', { connected: false, disabled: true });
+        return;
+      }
       const rfidPortSetting = settings.rfid_com_port || settings.rfidComPort || 'COM1';
       const rfidBaudSetting = settings.rfid_baud_rate || settings.rfidBaudRate || '9600';
       const unmannedPortSetting = settings.unmannedComPort || 'COM8';
       const RfidSerialReader = require('./socket/RfidSerialReader');
 
+      // Let the old reader fully release the COM port before it is opened again.
       if (activeRfidReader) {
-        activeRfidReader.stop();
+        const oldReader = activeRfidReader;
         activeRfidReader = null;
+        await new Promise((resolve) => oldReader.stop(resolve));
       }
 
       const scalePortSetting = settings.comPort || 'COM9';
       const scaleType = settings.scaleType || 'serial';
 
       // If RFID port happens to match the Primary Scale port, yield port to Primary Scale
-      if (scaleType === 'serial' && rfidPortSetting && scalePortSetting && rfidPortSetting.toUpperCase() === scalePortSetting.toUpperCase()) {
+      if (connEnabled(settings, 'conn_serial_enabled') && scaleType === 'serial' && rfidPortSetting && scalePortSetting && rfidPortSetting.toUpperCase() === scalePortSetting.toUpperCase()) {
         console.warn(`[Main] RFID port (${rfidPortSetting}) is identical to Primary Scale port (${scalePortSetting}). RFID reader yielding port to Primary Scale.`);
         return;
       }
 
       // If RFID port happens to match Unmanned Serial Port, yield port to Unmanned Reader to avoid COM lock conflicts
-      if (rfidPortSetting && unmannedPortSetting && rfidPortSetting.toUpperCase() === unmannedPortSetting.toUpperCase()) {
+      if (connEnabled(settings, 'conn_unmanned_enabled') && rfidPortSetting && unmannedPortSetting && rfidPortSetting.toUpperCase() === unmannedPortSetting.toUpperCase()) {
         console.warn(`[Main] RFID port (${rfidPortSetting}) is identical to Unmanned port (${unmannedPortSetting}). RFID reader yielding port to Unmanned Serial box.`);
         return;
       }
 
       console.log(`[Main] Starting RfidSerialReader on ${rfidPortSetting} (${rfidBaudSetting} baud)...`);
       activeRfidReader = new RfidSerialReader(rfidPortSetting, rfidBaudSetting);
+      activeRfidReader.on('status', (st) => reportConnection('rfid', st));
       activeRfidReader.on('card', async (cardData) => {
         if (!win || win.isDestroyed()) return;
 
@@ -785,9 +1028,11 @@ function createWindow() {
         if (!cardNo) return;
 
         // Check Card Scan Cooldown Window
-        const cooldownCheck = checkCardCooldown(cardNo);
+        // Peek only: the cooldown is stamped after the delayed auto-weigh actually saves.
+        const cooldownCheck = checkCardCooldown(cardNo, false);
         if (!cooldownCheck.allowed) {
           console.warn(`[AutoWeigh] RFID Card ${cardNo} already scanned! Cooldown active for another ${cooldownCheck.remainingMins} minute(s). Skipping duplicate scan.`);
+          sendUnmannedSignal('C'); // RED on the relay box for a blocked card
           win.webContents.send('card-scan-cooldown-blocked', {
             source: 'RFID Scanner',
             cardNo,
@@ -805,9 +1050,11 @@ function createWindow() {
           if (rfidCard && rfidCard.vehicle) {
             const vehicleNo = rfidCard.vehicle;
             const tareRecord = await dbAdapter.call('getVehicleTareByNumber', vehicleNo);
-            const tareWeight = tareRecord ? Number(tareRecord.weight || 0) : 0;
-            const grossWeight = Number(globalLatestLiveWeight) || 0;
-            const nettWeight = Math.abs(grossWeight - tareWeight);
+            const savedTare = tareRecord ? Number(tareRecord.weight || 0) : 0;
+            const liveNow = Number(globalLatestLiveWeight) || 0;
+            const grossWeight = Math.max(liveNow, savedTare);   // heavier = gross
+            const tareWeight = Math.min(liveNow, savedTare);    // lighter = tare
+            const nettWeight = grossWeight - tareWeight;
 
             console.log(`[AutoWeigh] RFID Card ${cardNo} mapped to Vehicle ${vehicleNo} | Tare: ${tareWeight} kg | Gross: ${grossWeight} kg | Nett: ${nettWeight} kg`);
 
@@ -820,49 +1067,19 @@ function createWindow() {
               grossWeight
             });
 
-            // Resolve contractor quarry if available, otherwise default to QUARRY
-            let contractorQuarry = 'QUARRY';
+            // "Immediate" mode behaves like the Unmanned reader: a registered card
+            // opens the gate straight away. The weight check below still decides
+            // whether a record is saved, and turns the signal red if it fails.
             try {
-              const cName = (rfidCard.contractor || '').trim().toUpperCase();
-              if (cName) {
-                const cmList = await dbAdapter.call('getContractorMaterials');
-                const cmMatch = (cmList || []).find(cm => (cm.contractorName || '').trim().toUpperCase() === cName && cm.quarryName);
-                if (cmMatch && cmMatch.quarryName && cmMatch.quarryName.toUpperCase() !== 'CRUSHER') {
-                  contractorQuarry = cmMatch.quarryName;
-                } else {
-                  const cList = await dbAdapter.call('getContractors');
-                  const cMatch = (cList || []).find(c => ((c.contractorName || c.contractor || '')).trim().toUpperCase() === cName && (c.quarryName || c.quarry));
-                  if (cMatch && (cMatch.quarryName || cMatch.quarry) && (cMatch.quarryName || cMatch.quarry).toUpperCase() !== 'CRUSHER') {
-                    contractorQuarry = cMatch.quarryName || cMatch.quarry;
-                  }
-                }
-              }
+              const st = db.getSettings ? db.getSettings() : {};
+              if (st.rfidSignalMode === 'immediate') sendUnmannedSignal('B', 20);
             } catch (_) {}
 
-            // Automatically save Boulder transaction into local SQLite DB & queue for server upload without manual save click
-            const txData = {
-              date_time: nowDdMmYyyy(),
-              vehicle_no: vehicleNo,
-              contractor: rfidCard.contractor || 'N/A',
-              party: rfidCard.contractor || 'N/A',
-              quarry: contractorQuarry,
-              source: contractorQuarry,
-              destination: 'HOPPER',
-              material: rfidCard.material || 'BOULDERS',
-              gross: grossWeight,
-              tare: tareWeight,
-              net: nettWeight,
-              operator: 'RFID Auto-Weigh',
-              card: cardNo
-            };
-
-            const savedTx = await dbAdapter.call('addBoulderTransaction', txData, null);
-            console.log(`[AutoWeigh] Automatically saved Boulder transaction ${savedTx.dc_num} (UUID: ${savedTx.uuid}) for ${vehicleNo}. Pushed to sync queue for server upload.`);
-
-            win.webContents.send('rfid-auto-weigh-success', {
-              tx: savedTx,
-              message: `Auto-weighed vehicle ${vehicleNo} (${nettWeight} kg Net). Saved DC ${savedTx.dc_num} and syncing to server!`
-            });
+            // Delayed verification: nothing is saved now. The weight is re-read after the delay.
+            scheduleBoulderAutoSave(cardNo, vehicleNo, rfidCard);
+          } else {
+            console.log(`[AutoWeigh] RFID Card ${cardNo} is not registered to a vehicle.`);
+            sendUnmannedSignal('C'); // RED for an unregistered card
           }
         } catch (e) {
           console.error('[AutoWeigh] Error in RFID auto-weighing:', e.message);
@@ -874,7 +1091,16 @@ function createWindow() {
     }
   };
 
+  // Saving the RFID settings writes several values one after another. Wait for them to finish
+  // (and for the old reader to let go of the port) so the new reader never races it for the port,
+  // which Windows reports as "Access denied".
+  let rfidRestartTimeout = null;
+  const startRfidReader = () => {
+    if (rfidRestartTimeout) clearTimeout(rfidRestartTimeout);
+    rfidRestartTimeout = setTimeout(runRfidReader, 400);
+  };
   global.restartRfidReader = startRfidReader;
+  global.sendRfidSignal = (code) => !!(activeRfidReader && typeof activeRfidReader.sendSignal === 'function' && activeRfidReader.sendSignal(code));
   startRfidReader();
 
   // ---- Unmanned Serial Reader Setup (Reads card number for footer only - no auto-weighing) ----
@@ -886,6 +1112,11 @@ function createWindow() {
     unmannedRestartTimeout = setTimeout(() => {
       try {
         const settings = db.getSettings ? db.getSettings() : {};
+        if (!connEnabled(settings, 'conn_unmanned_enabled')) {
+          if (activeUnmannedReader) { const old = activeUnmannedReader; activeUnmannedReader = null; old.stop(); }
+          reportConnection('unmanned', { connected: false, disabled: true });
+          return;
+        }
         const unmannedPort = settings.unmannedComPort || 'COM8';
         const unmannedBaud = Number(settings.unmannedBaudRate) || 9600;
         try {
@@ -898,7 +1129,7 @@ function createWindow() {
         const scaleType = settings.scaleType || 'serial';
 
         // If Unmanned port happens to match Primary Scale port, yield port to Primary Scale
-        if (scaleType === 'serial' && unmannedPort && scalePortSetting && unmannedPort.toUpperCase() === scalePortSetting.toUpperCase()) {
+        if (connEnabled(settings, 'conn_serial_enabled') && scaleType === 'serial' && unmannedPort && scalePortSetting && unmannedPort.toUpperCase() === scalePortSetting.toUpperCase()) {
           console.warn(`[Main] Unmanned port (${unmannedPort}) is identical to Primary Scale port (${scalePortSetting}). Unmanned reader yielding port to Primary Scale.`);
           return;
         }
@@ -906,6 +1137,7 @@ function createWindow() {
         const runNewUnmannedReader = () => {
           console.log(`[Main] Starting UnmannedSerialReader on ${unmannedPort} (${unmannedBaud} baud)...`);
           activeUnmannedReader = new UnmannedSerialReader(unmannedPort, unmannedBaud);
+          activeUnmannedReader.on('status', (st) => reportConnection('unmanned', st));
           activeUnmannedReader.on('card', async (cardData) => {
             if (!win || win.isDestroyed()) return;
             const cardNo = cardData.cardNo || cardData.epc;
@@ -952,9 +1184,11 @@ function createWindow() {
             // 4. Auto-Weigh: Fetch Tare, Live Scale Weight, and compute Nett
             try {
               const tareRecord = await dbAdapter.call('getVehicleTareByNumber', vehicleNo);
-              const tareWeight = tareRecord ? Number(tareRecord.weight || 0) : 0;
-              const grossWeight = Number(globalLatestLiveWeight) || 0;
-              const nettWeight = Math.abs(grossWeight - tareWeight);
+              const savedTare = tareRecord ? Number(tareRecord.weight || 0) : 0;
+              const liveNow = Number(globalLatestLiveWeight) || 0;
+              const grossWeight = Math.max(liveNow, savedTare);   // heavier = gross
+              const tareWeight = Math.min(liveNow, savedTare);    // lighter = tare
+              const nettWeight = grossWeight - tareWeight;
 
               console.log(`[Unmanned AutoWeigh] Card ${cardNo} mapped to Vehicle ${vehicleNo} | Tare: ${tareWeight} kg | Gross: ${grossWeight} kg | Nett: ${nettWeight} kg`);
 
@@ -1044,11 +1278,23 @@ function createWindow() {
         if (activeUnmannedReader) {
           const oldReader = activeUnmannedReader;
           activeUnmannedReader = null;
-          oldReader.stop(() => {
+          // A port that was unplugged can leave close() hanging, which used to
+          // stop the new reader from ever starting ("unmanned reader is not
+          // connected" until the app was restarted). Start it after 2.5 s anyway.
+          let started = false;
+          const startOnce = () => {
+            if (started) return;
+            started = true;
             setTimeout(() => {
-              runNewUnmannedReader();
+              // A newer restart may already have created a reader.
+              if (!activeUnmannedReader) runNewUnmannedReader();
             }, 300);
-          });
+          };
+          const guard = setTimeout(() => {
+            console.warn('[Main] Old unmanned reader did not close in time; starting the new one anyway.');
+            startOnce();
+          }, 2500);
+          oldReader.stop(() => { clearTimeout(guard); startOnce(); });
         } else {
           runNewUnmannedReader();
         }
@@ -1060,6 +1306,55 @@ function createWindow() {
 
   global.restartUnmannedReader = startUnmannedReader;
   startUnmannedReader();
+
+  // ---- Relay / Signal port (Arduino) ----
+  // Lets RFID scans switch the relay without the Unmanned serial box. Leave the
+  // setting empty to keep sending signals through the Unmanned port as before.
+  let signalRestartTimeout = null;
+  const startSignalPort = () => {
+    clearTimeout(signalRestartTimeout);
+    signalRestartTimeout = setTimeout(() => {
+      try {
+        const st = db.getSettings ? db.getSettings() : {};
+        const port = String(st.signalComPort || '').trim();
+        const baud = Number(st.signalBaudRate) || 9600;
+        const up = (v) => String(v || '').trim().toUpperCase();
+        const clash = [st.comPort, st.rfidComPort, st.rfid_com_port]
+          .some(p => p && up(p) === up(port));
+        // The Arduino may already be opened by the Unmanned reader (same COM).
+        // A port can only be opened once, so in that case the Unmanned reader
+        // keeps carrying the signals and no second connection is made.
+        const sharedWithUnmanned = connEnabled(st, 'conn_unmanned_enabled') && up(st.unmannedComPort) === up(port);
+        const old = activeSignalPort;
+        activeSignalPort = null;
+        relayOnRfidPort = port === '__RFID__';
+        const begin = () => {
+          if (!port) return;
+          if (relayOnRfidPort) {
+            console.log('[Main] Relay signals will be written to the RFID reader\'s own port (single-port setup).');
+            return;
+          }
+          if (sharedWithUnmanned) {
+            console.log(`[Main] Relay port ${port} is already opened by the Unmanned reader; signals will go through it.`);
+            return;
+          }
+          if (clash) {
+            console.warn(`[Main] Relay port ${port} is the same as the scale or RFID port. Pick the Arduino's own COM port in Settings.`);
+            return;
+          }
+          const SignalPort = require('./socket/SignalPort');
+          activeSignalPort = new SignalPort(port, baud);
+          console.log(`[Main] Starting relay port on ${port} (${baud} baud)...`);
+          activeSignalPort.start();
+        };
+        if (old) old.stop(() => begin()); else begin();
+      } catch (e) {
+        console.error('[Main] Error starting relay port:', e);
+      }
+    }, 600);
+  };
+  global.restartSignalPort = startSignalPort;
+  startSignalPort();
 
   win.on('closed', () => {
     mainWindow = null;
@@ -1080,6 +1375,11 @@ function createWindow() {
       activeUnmannedReader.stop();
       activeUnmannedReader = null;
     }
+    if (activeSignalPort) {
+      activeSignalPort.stop();
+      activeSignalPort = null;
+    }
+    global.restartSignalPort = null;
     global.restartSerialReader = null;
     global.restartRfidReader = null;
     global.restartUnmannedReader = null;
