@@ -17,7 +17,7 @@ export function getReportGstModeSync() {
 
 /**
  * F1/F2 keyboard shortcuts for GST / Non-GST in reports.
- * OFF (default) = normal filter buttons in the report; ON = buttons hidden, F1 = GST, F2 = Non-GST.
+ * OFF (default) = normal filter buttons in the report; ON = opens GST only; F1 = Non-GST, F2 = both, F3 = GST only.
  */
 export function getReportGstShortcutsSync() {
   return localStorage.getItem('noris_report_gst_shortcuts') === 'true';

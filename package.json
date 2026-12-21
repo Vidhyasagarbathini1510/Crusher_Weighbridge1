@@ -37,6 +37,7 @@
     "appId": "com.norissolutions.weighbridge",
     "productName": "Crusher Weighbridge",
     "npmRebuild": false,
+    "electronDist": "node_modules/electron/dist",
     "copyright": "Copyright © Noris Solutions",
     "directories": {
       "output": "release",

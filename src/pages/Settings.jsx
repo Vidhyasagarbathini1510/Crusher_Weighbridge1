@@ -322,7 +322,7 @@ export default function Settings() {
     await setReportGstShortcuts(enabled);
     setReportGstShortcutsState(enabled);
     setMsg(enabled
-      ? 'Report GST shortcuts ON: reports open with GST only. F1 = GST, F2 = Non-GST, F3 = both.'
+      ? 'Report GST shortcuts ON: reports open with GST only. F1 = Non-GST, F2 = both, F3 = GST only.'
       : 'Report GST shortcuts OFF: normal reports, all GST & Non-GST records shown.');
     setTimeout(() => setMsg(''), 4000);
   };
@@ -371,6 +371,18 @@ export default function Settings() {
   const handleSaveLoadingSlipWorkflow = (enabled) => {
     const newMode = enabled ? 'both' : 'vehicles';
     handleSaveLoadingSlipMenuMode(newMode);
+  };
+
+  const [slipMaterialEdit, setSlipMaterialEdit] = useState(
+    () => localStorage.getItem('noris_loading_slip_material_edit') === 'true'
+  );
+  const handleSaveSlipMaterialEdit = (enabled) => {
+    localStorage.setItem('noris_loading_slip_material_edit', enabled ? 'true' : 'false');
+    setSlipMaterialEdit(enabled);
+    window.dispatchEvent(new Event('storage'));
+    window.dispatchEvent(new CustomEvent('workflow-setting-changed', { detail: { slipMaterialEdit: enabled } }));
+    setMsg(`Loading slip material is now ${enabled ? 'editable' : 'locked (not editable)'} in Sales Weighment.`);
+    setTimeout(() => setMsg(''), 4000);
   };
 
   const handleSaveLoadingSlipCompletionMode = (mode) => {
@@ -2023,6 +2035,34 @@ export default function Settings() {
                   </div>
                 </div>
               )}
+
+              {/* Material edit when a loading slip is selected in Sales Weighment */}
+              {loadingSlipMenuMode !== 'vehicles' && (
+                <div className="mt-3 d-flex justify-content-between align-items-center">
+                  <div>
+                    <h6 className="fw-bold mb-1" style={{ color: 'var(--ink)' }}>✏️ Material Edit (Loading Slip)</h6>
+                    <p className="text-muted mb-0 small">
+                      <strong>Edit</strong>: Material can be changed in Sales Weighment after a loading slip is selected. <strong>No Edit</strong>: Material stays locked to the slip.
+                    </p>
+                  </div>
+                  <div className="btn-group btn-group-sm" role="group">
+                    <button
+                      type="button"
+                      className={`btn ${slipMaterialEdit ? 'btn-primary' : 'btn-outline-secondary'}`}
+                      onClick={() => handleSaveSlipMaterialEdit(true)}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${!slipMaterialEdit ? 'btn-primary' : 'btn-outline-secondary'}`}
+                      onClick={() => handleSaveSlipMaterialEdit(false)}
+                    >
+                      No Edit
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Boulders Report Lock */}
@@ -2266,7 +2306,7 @@ export default function Settings() {
                 <div>
                   <h6 className="fw-bold mb-0" style={{ color: 'var(--ink)' }}>⌨️ GST / Non-GST Keyboard Shortcuts (F1 / F2 / F3)</h6>
                   <p className="text-muted mb-0 small mt-1">
-                    OFF (normal): reports show all GST &amp; Non-GST records together. ON: the report opens with GST only — F1 = GST, F2 = Non-GST, F3 = both. Printing (Normal or Dot Matrix) prints what is shown.
+                    OFF (normal): reports show all GST &amp; Non-GST records together. ON: the report opens with GST only — F1 = Non-GST, F2 = both GST &amp; Non-GST, F3 = back to GST only. Printing (Normal or Dot Matrix) prints what is shown.
                   </p>
                 </div>
                 <div className="btn-group btn-group-sm" role="group">

@@ -62,7 +62,7 @@ export default function SalesSummaryReport() {
   }, [showDotMatrixModal]);
 
   // Filters
-  // With the F1 / F2 / F3 switch on, the report opens on GST only (F2 = Non-GST, F3 = both)
+  // With the F1 / F2 / F3 switch on, the report opens on GST only (F1 = Non-GST, F2 = both, F3 = GST only)
   const defaultGstMode = () => (getReportGstShortcutsSync() ? REPORT_GST_MODES.GST : getReportGstModeSync());
   const [gstMode, setGstMode] = useState(defaultGstMode);
   const [party, setParty] = useState('');
@@ -311,7 +311,7 @@ export default function SalesSummaryReport() {
     prevGstShortcutsRef.current = gstShortcuts;
   }, [gstShortcuts]);
 
-  // F1 = GST only, F2 = Non-GST only, F3 = both.
+  // Opens on GST only. F1 = Non-GST only, F2 = both, F3 = back to GST only.
   useEffect(() => {
     if (!gstShortcuts) {
       // Switched off while filtered: go back to showing everything
@@ -322,7 +322,7 @@ export default function SalesSummaryReport() {
       return;
     }
     const handleGstShortcut = (e) => {
-      const keyModes = { F1: REPORT_GST_MODES.GST, F2: REPORT_GST_MODES.NON_GST, F3: REPORT_GST_MODES.ALL };
+      const keyModes = { F1: REPORT_GST_MODES.NON_GST, F2: REPORT_GST_MODES.ALL, F3: REPORT_GST_MODES.GST };
       const nextMode = keyModes[e.key];
       if (!nextMode) return;
       e.preventDefault();

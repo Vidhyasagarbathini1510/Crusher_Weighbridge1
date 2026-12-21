@@ -77,6 +77,19 @@ export default function SalesWeighmentUnits() {
   const [yourDc, setYourDc] = useState('');
   const [activeLoadingSlip, setActiveLoadingSlip] = useState(null);
   const isLocked = Boolean(activeLoadingSlip);
+  // Settings -> Loading Slip: allow editing Material even when a loading slip is selected
+  const [slipMaterialEditable, setSlipMaterialEditable] = useState(
+    () => localStorage.getItem('noris_loading_slip_material_edit') === 'true'
+  );
+  useEffect(() => {
+    const sync = () => setSlipMaterialEditable(localStorage.getItem('noris_loading_slip_material_edit') === 'true');
+    window.addEventListener('storage', sync);
+    window.addEventListener('workflow-setting-changed', sync);
+    return () => {
+      window.removeEventListener('storage', sync);
+      window.removeEventListener('workflow-setting-changed', sync);
+    };
+  }, []);
   const {
     vehicle, setVehicle,
     gross: scaleGross, setGross: setGrossVal,
@@ -1426,8 +1439,34 @@ export default function SalesWeighmentUnits() {
       ? (parseFloat(String(activeLoadingSlip.weight).replace(/,/g, '')) || 0)
       : 0;
     const previousWeight = matched ? (parseFloat(String(matched.weight).replace(/,/g, '')) || slipWeightVal) : slipWeightVal;
-    const previousDate = matched ? (matched.date || matched.tare_date || matched.date_time || '') : (activeLoadingSlip?.date_time || '');
-    const previousTime = matched ? (matched.time || matched.tare_time || '') : '';
+    let previousDate = matched ? (matched.date || matched.tare_date || matched.date_time || '') : (activeLoadingSlip?.date_time || '');
+    let previousTime = matched ? (matched.time || matched.tare_time || '') : '';
+
+    // A loading slip (or tare record) can hold date and time in ONE string
+    // (e.g. "09-12-2026 10:16:21", "09/12/2026, 10:16:21 am" or ISO). Split it
+    // into a clean DD-MM-YYYY date and HH:mm:ss time so the printed slip does not
+    // show the whole stamp in the DATE column on top of the TIME column.
+    if (previousDate && !previousTime) {
+      const raw = String(previousDate).trim();
+      const m = raw.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})[,\sT]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?/i);
+      let parsed = null;
+      if (m) {
+        let hh = parseInt(m[4], 10);
+        if (m[7]) {
+          const isPm = m[7].toLowerCase().startsWith('p');
+          if (isPm && hh < 12) hh += 12;
+          if (!isPm && hh === 12) hh = 0;
+        }
+        parsed = { d: `${pad(m[1])}-${pad(m[2])}-${m[3]}`, t: `${pad(hh)}:${m[5]}:${m[6] || '00'}` };
+      } else if (/^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(raw)) {
+        const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{2}):(\d{2})(?::(\d{2}))?/);
+        parsed = { d: `${iso[3]}-${iso[2]}-${iso[1]}`, t: `${iso[4]}:${iso[5]}:${iso[6] || '00'}` };
+      }
+      if (parsed) {
+        previousDate = parsed.d;
+        previousTime = parsed.t;
+      }
+    }
 
     let finalGross = '0';
     let finalTare = '0';
@@ -1877,7 +1916,7 @@ export default function SalesWeighmentUnits() {
                     value={material}
                     options={availableMaterials}
                     placeholder={!party ? '-- Select Party First --' : (availableMaterials.length > 0 ? '-- Select Material --' : '-- No Materials --')}
-                    disabled={isLocked}
+                    disabled={isLocked && !slipMaterialEditable}
                     onChange={(newMat) => {
                       userManuallyChangedMaterialRef.current = true;
                       setMaterial(newMat);
@@ -2134,7 +2173,7 @@ export default function SalesWeighmentUnits() {
                     value={material}
                     options={availableMaterials}
                     placeholder={!party ? '-- Select Party First --' : (availableMaterials.length > 0 ? '-- Select Material --' : '-- No Materials for Party --')}
-                    disabled={isLocked}
+                    disabled={isLocked && !slipMaterialEditable}
                     onChange={(newMat) => {
                       userManuallyChangedMaterialRef.current = true;
                       setMaterial(newMat);
